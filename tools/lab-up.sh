@@ -81,7 +81,7 @@ for c in "${hub_cmds[@]}"; do
   printf '%s\n' "$c" | sudo ip netns exec "$RAN_NS" nc -q 1 127.0.0.1 "$hub_ctrl" | sed "s/^/  hub: $c -> /"
 done
 for ((j=1; j<=ndu; j++)); do
-  bg du$j RAN/run-node.sh du$j
+  bg du$j env DU_EXTRA="${DU_EXTRA:-}" RAN/run-node.sh du$j   # sudo drops the variable, so pass it on
   wait_for "DU$j connected to hub" 40 "$(conn_test "$RAN_NS" $((4042+j)) 1)"
 done
 

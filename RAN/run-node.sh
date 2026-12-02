@@ -39,6 +39,13 @@ case "$node" in
   *) printf 'Unknown node: %s\n' "$node" >&2; exit 1 ;;
 esac
 
+# DU_EXTRA (DUs only): extra nr-softmodem options, e.g. DU_EXTRA='--MACRLCs.[0].ulsch_max_frame_inactivity 0'
+if [[ $node == du* && -n ${DU_EXTRA:-} ]]; then
+  read -r -a du_extra <<<"$DU_EXTRA"
+  args+=("${du_extra[@]}")
+  echo "DU extra options: $DU_EXTRA"
+fi
+
 work="$root/results/f1-smoke/$node"
 mkdir -p "$work"
 cd "$work"
@@ -55,17 +62,24 @@ fi
 # 3GPP baselines, TR 36.839 handover parameter sets (the CU hands over on the UE's A3 report):
 #   set1 = A3 offset 3 dB (offset = 6), time to trigger 480 ms (index 9): fewer ping-pongs
 #   set5 = A3 offset -1 dB (offset = -2), time to trigger 40 ms (index 1): fewer handover failures
+#   none = no A3 block: the CU builds no A3 report config (gnb_config.c: empty A3 list), so the UE sends no A3 reports
 case ${A3_MODE:-ctrl} in
   set1) a3_off=6;  a3_ttt=9 ;;
   set5) a3_off=-2; a3_ttt=1 ;;
+  none) a3_off=none ;;
   *)    a3_off="" ;;
 esac
 if [[ $node == cu && -n $a3_off ]]; then
   cp "$root/RAN/cu/"*.conf "$work/"
-  sed -i "/^ *A3 *= *(/,/})/{s/offset *= *[-0-9]*/offset = $a3_off/; s/time_to_trigger *= *[0-9]*/time_to_trigger = $a3_ttt/}" \
-    "$work/neighbour.conf"
+  if [[ $a3_off == none ]]; then
+    sed -i '/^ *A3 *= *(/,/})/d' "$work/neighbour.conf"
+    echo "A3 none: A3 block removed ($(grep -c 'A3 *= *(' "$work/neighbour.conf" || true) A3 blocks left)"
+  else
+    sed -i "/^ *A3 *= *(/,/})/{s/offset *= *[-0-9]*/offset = $a3_off/; s/time_to_trigger *= *[0-9]*/time_to_trigger = $a3_ttt/}" \
+      "$work/neighbour.conf"
+    echo "A3 $A3_MODE: $(sed -n '/^ *A3 *= *(/,/})/p' "$work/neighbour.conf" | tr -s ' ' | tr '\n' ' ')"
+  fi
   config="$work/$(basename "$config")"
-  echo "A3 $A3_MODE: $(sed -n '/^ *A3 *= *(/,/})/p' "$work/neighbour.conf" | tr -s ' ' | tr '\n' ' ')"
 fi
 
 sudo ip netns exec "$RAN_NS" \
