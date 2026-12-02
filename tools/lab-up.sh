@@ -67,7 +67,7 @@ hub_args=()
 for ((j=1; j<=ndu; j++)); do hub_args+=(--du $((4042+j))); done
 for ((k=1; k<=nue; k++)); do hub_args+=(--ue $((4050+k))); done
 echo "== hub ($ndu DU, $nue UE)"
-bg hub sudo ip netns exec "$RAN_NS" stdbuf -oL "$HUB" "${hub_args[@]}" --ctrl "$hub_ctrl"
+bg hub sudo ip netns exec "$RAN_NS" stdbuf -oL "$HUB" "${hub_args[@]}" --ctrl "$hub_ctrl" --rate "${HUB_RATE:-46080000}" --realtime
 wait_for "hub (control port $hub_ctrl)" 10 "sudo ip netns exec $RAN_NS ss -Hltn | grep -q ':$hub_ctrl '"
 hub_cmds=()
 if [[ ${HUB_NOISE:--75} != off ]]; then
@@ -86,11 +86,11 @@ for ((j=1; j<=ndu; j++)); do
 done
 
 echo "== UEs via hub (one after another -> CU UE IDs 1 and 2)"
-bg ue1 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" UE/run-ue.sh ue1 ${UE1_EXTRA:-}   # UE1_EXTRA unquoted: split into words
+bg ue1 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" UE/run-ue.sh ue1 ${UE1_EXTRA:-}   # UE1_EXTRA unquoted: split into words
 wait_for "UE1 has IP" 90 "$(ue_ip_test "$UE1_NS" ue1)"
 ues=(1)
 if ((nue >= 2)); then
-  bg ue2 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" UE/run-ue.sh ue2
+  bg ue2 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" UE/run-ue.sh ue2 ${UE2_EXTRA:-}   # UE2_EXTRA unquoted: split into words
   wait_for "UE2 has IP" 90 "$(ue_ip_test "$UE2_NS" ue2)"
   ues=(1 2)
 fi
@@ -100,3 +100,4 @@ echo "== checks"
 for u in "${ues[@]}"; do ns=UE${u}_NS
   sudo ip netns exec "${!ns}" ping -c2 -W2 -I ue$u "$DN_IP" >/dev/null && echo "  ok    UE$u -> DN" || echo "  FAIL  UE$u -> DN"; done
 echo "lab up (hub). Logs: results/f1-smoke/<node>/, results/core/, results/lab/"
+stty sane 2>/dev/null || true   # sudo/setsid of the core NFs can leave the terminal in raw mode

@@ -14,6 +14,8 @@
 # HO_GAP=<dB>: send the handover while the target is still <dB> weaker than the source (default 0 = crossing point).
 #   Co-channel test of oai-ue-ho-ssb-cancel.patch: before the patch, 3 and 6 dB ended in T304 expiry.
 # HO_LOAD=<rate>: DL UDP load to the moving UE during each move (tools/traffic.sh), e.g. 10M. Default: no load.
+# HO_DWELL=<s>: extra seconds on the target after the handover (target still HO_GAP dB weaker), before the UE
+#   moves on. tools/ho.sh already waits 3 s. Test of oai-ue-conn-ssb-cancel.patch (T310 = 2 s). Default 0.
 # HO_TOOL=none: 3GPP baseline. The lab starts with A3_MODE=baseline (A3 3 dB / 480 ms). No handover command: the
 #   source gets weaker in steps (1..10 dB) and the CU hands over on the UE's A3 report. Column HO: "A3@<gap>dB".
 set -uo pipefail
@@ -67,6 +69,7 @@ ho_test() { # <ue number> <CU UE ID> <from DU> <to DU>
     echo "  ue$u not on du$a before the handover (serving: $s0) - handover skipped" | tee -a "$log"
   fi
   s1=$(serving "$id")
+  [[ ${HO_DWELL:-0} != 0 ]] && sleep "$HO_DWELL"   # dwell: UE stays on the weaker target
   ctrl loss "ue$u" "du$a" 10 >/dev/null; sleep 3    # UE moves on, close to the target
   s2=$(serving "$id"); p2=$(loss_pct "$u")
   r1=$(reest "$u")
@@ -91,7 +94,7 @@ if [[ $(basename "${HO_TOOL:-ho.sh}") == ho-ctrl.sh ]]; then
   [[ -p $fifo ]] || { echo "e2e_ctrl runs, but its command FIFO $fifo is missing - no test"; exit 1; }
 fi
 
-echo "# $(date -Is) hub handover test, HO_GAP=${HO_GAP:-0} dB, HO_LOAD=${HO_LOAD:-none}" | tee -a "$log"
+echo "# $(date -Is) hub handover test, HO_GAP=${HO_GAP:-0} dB, HO_LOAD=${HO_LOAD:-none}, HO_DWELL=${HO_DWELL:-0} s" | tee -a "$log"
 echo "start: ue1 on $(serving 1), ue2 on $(serving 2)" | tee -a "$log"
 printf '%-4s %-10s %-6s %-9s %-9s %-6s %-6s %s\n' \
   ue move "HO" "after HO" "close" loss reest result | tee -a "$log"

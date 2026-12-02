@@ -1,0 +1,398 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f617b5b..3f3c8de 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -967,6 +967,7 @@ set(PHY_SRC_UE
+   ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/cic_filter_nr.c
+   ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/nr_initial_sync.c
+   ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel.c
++  ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.c
+   ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/nr_initial_sync_sl.c
+   ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/nr_ntn_l1.c
+   ${OPENAIR1_DIR}/PHY/NR_UE_TRANSPORT/nr_ue_rf_helpers.c
+diff --git a/openair1/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.c b/openair1/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.c
+new file mode 100644
+index 0000000..7cc7af6
+--- /dev/null
++++ b/openair1/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.c
+@@ -0,0 +1,267 @@
++/* e2e-ts patch (oai-ue-conn-ssb-cancel.patch): co-channel neighbour SSB cancellation in RRC_CONNECTED.
++ * See nr_ue_ssb_cancel_conn.h. */
++#include "nr_ue_ssb_cancel_conn.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "nr_ue_ssb_cancel.h" // nr_ue_ssb_cancel_serving()
++#include "PHY/MODULATION/modulation_UE.h" // nr_slot_fep()
++#include "PHY/NR_UE_ESTIMATION/nr_estimation.h" // get_ssb_arfcn()
++#include "PHY/NR_REFSIG/ss_pbch_nr.h" // NR_N_SYMBOLS_SSB
++#include "common/utils/LOG/log.h"
++#include "assertions.h"
++
++#define CONN_CANCEL_SUMMARY_FRAMES 1000 // one summary line per 1000 frames (10 s), only if something happened
++
++typedef enum { CONN_CANCEL_OFF, CONN_CANCEL_FAIL, CONN_CANCEL_ALWAYS } conn_cancel_mode_t;
++
++typedef struct {
++  int pci;
++  bool measured; // the neighbour measurement is valid
++  int rsrp_dBm;
++} conn_cancel_cand_t;
++
++/* State of one UE (PHY_VARS_NR_UE.e2e_ssb_cancel_conn). Used only by the UE RX thread that calls
++ * pbch_processing() (UE_dl_preprocessing(), one slot after the other), so it needs no lock. */
++typedef struct {
++  int serving_pci; // when it changes (handover, re-establishment), the state starts again
++  bool active; // mode fail: try the cancellation on each serving SSB
++  // clean SSB symbols, valid for one SSB only
++  int frame, slot, ssb_index; // frame -1: no clean symbols
++  int used_pci;
++  nr_ssb_cancel_result_t res;
++  c16_t *clean; // [NR_N_SYMBOLS_SSB][nb_antennas_rx][ofdm_symbol_size]
++  size_t clean_len; // number of c16_t in clean
++  // counters since the last summary line
++  int n_ssb, n_tried, n_used, n_ok_clean, n_fail_clean, n_ok_raw, n_fail_raw;
++  double sum_explained, sum_removed_dB;
++  int summary_frame; // -1: not started
++} conn_cancel_t;
++
++static conn_cancel_mode_t get_mode(void)
++{
++  static int mode = -1; // -1: not read yet
++  if (mode < 0) {
++    const char *v = getenv("E2E_SSB_CANCEL_CONN");
++    if (v == NULL || strcmp(v, "fail") == 0)
++      mode = CONN_CANCEL_FAIL;
++    else if (strcmp(v, "always") == 0)
++      mode = CONN_CANCEL_ALWAYS;
++    else if (strcmp(v, "off") == 0)
++      mode = CONN_CANCEL_OFF;
++    else {
++      LOG_W(PHY, "[e2e-ts ssb-cancel-conn] E2E_SSB_CANCEL_CONN=%s is not off, fail or always: use fail\n", v);
++      mode = CONN_CANCEL_FAIL;
++    }
++    LOG_I(PHY,
++          "[e2e-ts ssb-cancel-conn] mode %s (E2E_SSB_CANCEL_CONN=%s)\n",
++          mode == CONN_CANCEL_OFF ? "off" : (mode == CONN_CANCEL_FAIL ? "fail" : "always"),
++          v ? v : "unset");
++  }
++  return mode;
++}
++
++static conn_cancel_t *get_state(PHY_VARS_NR_UE *ue)
++{
++  conn_cancel_t *s = ue->e2e_ssb_cancel_conn;
++  if (s == NULL) {
++    s = calloc(1, sizeof(*s));
++    AssertFatal(s != NULL, "e2e-ts ssb-cancel-conn: no memory for the state\n");
++    s->serving_pci = -1;
++    s->frame = -1;
++    s->summary_frame = -1;
++    ue->e2e_ssb_cancel_conn = s;
++  }
++  const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
++  const size_t len = (size_t)NR_N_SYMBOLS_SSB * fp->nb_antennas_rx * fp->ofdm_symbol_size;
++  if (s->clean_len != len) { // first call, or the frame parameters changed
++    free(s->clean);
++    s->clean = malloc(sizeof(c16_t) * len);
++    AssertFatal(s->clean != NULL, "e2e-ts ssb-cancel-conn: no memory for the clean SSB\n");
++    s->clean_len = len;
++    s->frame = -1;
++  }
++  return s;
++}
++
++/* Known neighbours on the serving SSB frequency (same rule as is_neighboring_cell_due()), in the order to try.
++ * The neighbour measurement runs in a thread pool task; a value that changes meanwhile only changes the order. */
++static int get_candidates(const PHY_VARS_NR_UE *ue, conn_cancel_cand_t c[NUMBER_OF_NEIGHBORING_CELLS_MAX])
++{
++  const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
++  const uint32_t serving_ssb_freq = get_ssb_arfcn(fp);
++  int n = 0;
++  for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
++    const fapi_nr_neighboring_cell_t *nc = &ue->nrUE_config.meas_config.nr_neighboring_cell[i];
++    const uint16_t pci = nc->Nid_cell; // read once: the MAC config request can change the list meanwhile
++    const uint32_t ssb_freq = nc->ssb_freq;
++    if (nc->active == 0 || pci == (uint16_t)-1 || pci == fp->Nid_cell)
++      continue;
++    if (ssb_freq != 0 && ssb_freq != serving_ssb_freq)
++      continue;
++    bool dup = false;
++    for (int j = 0; j < n; j++)
++      dup |= c[j].pci == pci;
++    if (dup)
++      continue;
++    const neighboring_cell_info_t *info = &ue->measurements.neighboring_cell_info[i];
++    const conn_cancel_cand_t x = {.pci = pci, .measured = info->valid_meas, .rsrp_dBm = info->ssb_rsrp_dBm};
++    // insertion sort, stable: measured before not measured, then higher RSRP first
++    int k = n;
++    while (k > 0 && ((x.measured && !c[k - 1].measured) || (x.measured && c[k - 1].measured && x.rsrp_dBm > c[k - 1].rsrp_dBm))) {
++      c[k] = c[k - 1];
++      k--;
++    }
++    c[k] = x;
++    n++;
++  }
++  return n;
++}
++
++bool nr_ue_ssb_cancel_conn_prepare(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, int ssb_index, int pss_symbol)
++{
++  const conn_cancel_mode_t mode = get_mode();
++  if (mode == CONN_CANCEL_OFF)
++    return false;
++  conn_cancel_t *s = get_state(ue);
++  const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
++  s->frame = -1;
++  if (s->serving_pci != fp->Nid_cell) {
++    if (s->active)
++      LOG_I(PHY,
++            "[e2e-ts ssb-cancel-conn] %d.%d serving PCI %d -> %d: stop\n",
++            proc->frame_rx,
++            proc->nr_slot_rx,
++            s->serving_pci,
++            fp->Nid_cell);
++    s->serving_pci = fp->Nid_cell;
++    s->active = false;
++  }
++  if (mode == CONN_CANCEL_FAIL && !s->active)
++    return false;
++  if (pss_symbol < 0 || pss_symbol + NR_N_SYMBOLS_SSB > fp->symbols_per_slot)
++    return false; // the 4 SSB symbols are not all in this slot
++
++  conn_cancel_cand_t cand[NUMBER_OF_NEIGHBORING_CELLS_MAX];
++  const int n = get_candidates(ue, cand);
++  if (n == 0)
++    return false;
++  s->n_tried++;
++
++  // FFT of the 4 SSB symbols (the whole slot is in common_vars.rxdata when pbch_processing() runs)
++  __attribute__((aligned(32))) c16_t in[NR_N_SYMBOLS_SSB][fp->nb_antennas_rx][fp->ofdm_symbol_size];
++  {
++    __attribute__((aligned(32))) c16_t tmp[fp->nb_antennas_rx][fp->samples_per_slot_wCP];
++    for (int l = 0; l < NR_N_SYMBOLS_SSB; l++) {
++      const int symbol = pss_symbol + l;
++      nr_slot_fep(ue, fp, proc->frame_rx, proc->nr_slot_rx, symbol, tmp, link_type_dl, 0, ue->common_vars.rxdata);
++      for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++)
++        memcpy(in[l][aarx], tmp[aarx] + symbol * fp->ofdm_symbol_size, sizeof(c16_t) * fp->ofdm_symbol_size);
++    }
++  }
++
++  c16_t(*out)[fp->nb_antennas_rx][fp->ofdm_symbol_size] = (void *)s->clean;
++  for (int i = 0; i < n; i++) {
++    nr_ssb_cancel_result_t res;
++    // "serving" in the name of the function: the cell to remove (here the neighbour)
++    if (nr_ue_ssb_cancel_serving(proc, fp, cand[i].pci, fp->ssb_start_subcarrier, in, out, &res)) {
++      s->frame = proc->frame_rx;
++      s->slot = proc->nr_slot_rx;
++      s->ssb_index = ssb_index;
++      s->used_pci = cand[i].pci;
++      s->res = res;
++      s->n_used++;
++      s->sum_explained += res.explained;
++      s->sum_removed_dB += res.removed_dB;
++      return true;
++    }
++  }
++  return false;
++}
++
++const c16_t *nr_ue_ssb_cancel_conn_symbol(const PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, int ssb_index, int ssb_symbol)
++{
++  const conn_cancel_t *s = ue->e2e_ssb_cancel_conn;
++  if (s == NULL || s->frame != proc->frame_rx || s->slot != proc->nr_slot_rx || s->ssb_index != ssb_index)
++    return NULL;
++  if (ssb_symbol < 0 || ssb_symbol >= NR_N_SYMBOLS_SSB)
++    return NULL;
++  return s->clean + (size_t)ssb_symbol * ue->frame_parms.nb_antennas_rx * ue->frame_parms.ofdm_symbol_size;
++}
++
++static void summary(conn_cancel_t *s, const UE_nr_rxtx_proc_t *proc, conn_cancel_mode_t mode)
++{
++  if (s->summary_frame < 0)
++    s->summary_frame = proc->frame_rx;
++  if ((proc->frame_rx - s->summary_frame + 1024) % 1024 < CONN_CANCEL_SUMMARY_FRAMES)
++    return;
++  if (s->n_tried > 0 || s->n_fail_raw > 0 || s->n_fail_clean > 0)
++    LOG_I(PHY,
++          "[e2e-ts ssb-cancel-conn] %d.%d serving PCI %d, mode %s, %s: SSB %d, tried %d, used %d (last PCI %d, mean explained "
++          "%.2f, mean removed %.1f dB), PBCH ok/failed: clean %d/%d, received %d/%d\n",
++          proc->frame_rx,
++          proc->nr_slot_rx,
++          s->serving_pci,
++          mode == CONN_CANCEL_FAIL ? "fail" : "always",
++          mode == CONN_CANCEL_ALWAYS ? "-" : (s->active ? "active" : "idle"),
++          s->n_ssb,
++          s->n_tried,
++          s->n_used,
++          s->n_used > 0 ? s->used_pci : -1,
++          s->n_used > 0 ? s->sum_explained / s->n_used : 0.0,
++          s->n_used > 0 ? s->sum_removed_dB / s->n_used : 0.0,
++          s->n_ok_clean,
++          s->n_fail_clean,
++          s->n_ok_raw,
++          s->n_fail_raw);
++  s->n_ssb = s->n_tried = s->n_used = s->n_ok_clean = s->n_fail_clean = s->n_ok_raw = s->n_fail_raw = 0;
++  s->sum_explained = s->sum_removed_dB = 0;
++  s->summary_frame = proc->frame_rx;
++}
++
++void nr_ue_ssb_cancel_conn_result(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, int ssb_index, bool pbch_ok)
++{
++  const conn_cancel_mode_t mode = get_mode();
++  if (mode == CONN_CANCEL_OFF)
++    return;
++  conn_cancel_t *s = get_state(ue);
++  const bool clean = nr_ue_ssb_cancel_conn_symbol(ue, proc, ssb_index, 0) != NULL;
++  s->n_ssb++;
++  if (clean)
++    pbch_ok ? s->n_ok_clean++ : s->n_fail_clean++;
++  else
++    pbch_ok ? s->n_ok_raw++ : s->n_fail_raw++;
++
++  if (mode == CONN_CANCEL_FAIL) {
++    // continue while the cancellation is used or the decode fails; stop when the PBCH decodes without help
++    const bool next = clean || !pbch_ok;
++    if (next != s->active) {
++      if (next)
++        LOG_I(PHY,
++              "[e2e-ts ssb-cancel-conn] %d.%d serving PCI %d: PBCH not decoded, start\n",
++              proc->frame_rx,
++              proc->nr_slot_rx,
++              ue->frame_parms.Nid_cell);
++      else
++        LOG_I(PHY,
++              "[e2e-ts ssb-cancel-conn] %d.%d serving PCI %d: PBCH decoded without cancellation, stop\n",
++              proc->frame_rx,
++              proc->nr_slot_rx,
++              ue->frame_parms.Nid_cell);
++    }
++    s->active = next;
++  }
++  // first use and first failure with clean symbols in this summary period
++  if (clean && (s->n_used == 1 || (!pbch_ok && s->n_fail_clean == 1)))
++    LOG_I(PHY,
++          "[e2e-ts ssb-cancel-conn] %d.%d serving PCI %d: removed SSB of PCI %d (explained %.2f, removed %.1f dB); PBCH %s\n",
++          proc->frame_rx,
++          proc->nr_slot_rx,
++          ue->frame_parms.Nid_cell,
++          s->used_pci,
++          s->res.explained,
++          s->res.removed_dB,
++          pbch_ok ? "decoded" : "not decoded");
++  summary(s, proc, mode);
++}
+diff --git a/openair1/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.h b/openair1/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.h
+new file mode 100644
+index 0000000..8be1f81
+--- /dev/null
++++ b/openair1/PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.h
+@@ -0,0 +1,37 @@
++/* e2e-ts patch (oai-ue-conn-ssb-cancel.patch): in RRC_CONNECTED, remove the SSB of a co-channel neighbour
++ * before the PBCH decode of the serving cell.
++ * Problem: when both cells send their SSB at the same time on the same subcarriers (synchronous TDD, same SSB
++ * position) and the neighbour is stronger, the serving PBCH does not decode. The OAI UE uses the PBCH CRC as its
++ * in-sync / out-of-sync indication (phy_procedures_nr_ue.c), and it does the timing and frequency tracking only
++ * after a decoded PBCH. So the UE declares radio link failure (T310) on a cell whose PDCCH and PDSCH still work.
++ * Method: nr_ue_ssb_cancel_serving() of oai-ue-ho-ssb-cancel.patch, with the PCI of a known neighbour: decode the
++ * neighbour PBCH, rebuild its SSB, estimate its channel, subtract it.
++ * Mode (environment variable E2E_SSB_CANCEL_CONN, read once):
++ *   fail (default, also when unset): start after a failed serving PBCH decode; continue while the cancellation is
++ *        used or the decode fails. When the serving PBCH decodes without help, the UE works as without the patch.
++ *   always: try on every serving SSB when a known co-channel neighbour exists.
++ *   off: no cancellation (as without the patch).
++ * Neighbours: all known PCIs on the serving SSB frequency. Order: measured neighbours first, strongest RSRP first,
++ * then the others. The first neighbour whose SSB is removed is used; the others are not tried in that SSB.
++ * Only the PBCH channel estimate, the LLRs (so the decode, the link indication, the timing and the frequency
++ * tracking) use the clean symbols. The RSRP and noise measurements use the received symbols.
++ * Design: thesis project doc ue-ssb-cancel-design.md, section on RRC_CONNECTED. */
++#ifndef NR_UE_SSB_CANCEL_CONN_H
++#define NR_UE_SSB_CANCEL_CONN_H
++
++#include <stdbool.h>
++#include "PHY/defs_nr_UE.h"
++
++/* Call at the first PBCH symbol of the serving SSB ssb_index. pss_symbol: symbol of the PSS of that SSB in this
++ * slot. Return true if clean SSB symbols are ready for this SSB. */
++bool nr_ue_ssb_cancel_conn_prepare(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, int ssb_index, int pss_symbol);
++
++/* Clean SSB symbol ssb_symbol (0 = PSS .. 3) of SSB ssb_index in this slot, for all RX antennas:
++ * c16_t [nb_antennas_rx][ofdm_symbol_size]. NULL if there is none: then use the received symbol. */
++const c16_t *nr_ue_ssb_cancel_conn_symbol(const PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, int ssb_index, int ssb_symbol);
++
++/* Call after the serving PBCH decode of SSB ssb_index. pbch_ok: the CRC passed. Updates the state (mode fail) and
++ * the counters of the summary log line. */
++void nr_ue_ssb_cancel_conn_result(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, int ssb_index, bool pbch_ok);
++
++#endif
+diff --git a/openair1/PHY/defs_nr_UE.h b/openair1/PHY/defs_nr_UE.h
+index 7ff59da..9135d94 100644
+--- a/openair1/PHY/defs_nr_UE.h
++++ b/openair1/PHY/defs_nr_UE.h
+@@ -498,6 +498,9 @@ typedef struct PHY_VARS_NR_UE_s {
+     uint32_t llr_buf_max;
+   } *pdsch_scratch;
+   int pdsch_num_actors;
++  // e2e-ts patch (oai-ue-conn-ssb-cancel.patch): state of the neighbour SSB cancellation in RRC_CONNECTED
++  // (nr_ue_ssb_cancel_conn.c); NULL until the first use
++  void *e2e_ssb_cancel_conn;
+ } PHY_VARS_NR_UE;
+ typedef struct pdsch_scratch_s pdsch_scratch_t;
+ 
+diff --git a/openair1/SCHED_NR_UE/phy_procedures_nr_ue.c b/openair1/SCHED_NR_UE/phy_procedures_nr_ue.c
+index 1a9558e..01a2248 100644
+--- a/openair1/SCHED_NR_UE/phy_procedures_nr_ue.c
++++ b/openair1/SCHED_NR_UE/phy_procedures_nr_ue.c
+@@ -23,6 +23,7 @@
+ #include "PHY/NR_REFSIG/ss_pbch_nr.h"
+ #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
+ #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
++#include "PHY/NR_UE_TRANSPORT/nr_ue_ssb_cancel_conn.h" // e2e-ts patch (oai-ue-conn-ssb-cancel.patch)
+ #include "PHY/NR_UE_ESTIMATION/nr_estimation.h"
+ #include "executables/softmodem-common.h"
+ #include "executables/nr-uesoftmodem.h"
+@@ -1021,6 +1022,16 @@ int nr_process_pbch_symbol(PHY_VARS_NR_UE *ue,
+   const int relPbchSymb = (symbIdxInFrame > (fp->slots_per_frame * NR_SYMBOLS_PER_SLOT / 2)) ? (symbIdxInFrame - startPbchSymbHf)
+                                                                                              : (symbIdxInFrame - startPbchSymb);
+ 
++  // e2e-ts patch (oai-ue-conn-ssb-cancel.patch): for the serving SSB, use the SSB symbols with the SSB of a
++  // co-channel neighbour removed, if there are any (nr_ue_ssb_cancel_conn.h). Only the PBCH channel estimate and
++  // the LLRs use them (so the decode, the timing and the frequency tracking). The measurements below use rxdataF.
++  const c16_t(*pbchF)[fp->ofdm_symbol_size] = (const c16_t(*)[fp->ofdm_symbol_size])rxdataF;
++  if (fp->ssb_index == ssbIndex && relPbchSymb == 0)
++    nr_ue_ssb_cancel_conn_prepare(ue, proc, ssbIndex, symbol - 1);
++  const c16_t *pbch_clean = nr_ue_ssb_cancel_conn_symbol(ue, proc, ssbIndex, relPbchSymb + 1);
++  if (pbch_clean != NULL)
++    pbchF = (const c16_t(*)[fp->ofdm_symbol_size])pbch_clean;
++
+   const int nid = fp->Nid_cell;
+   const int ssb_start_subcarrier = fp->ssb_start_subcarrier;
+   for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
+@@ -1032,7 +1043,7 @@ int nr_process_pbch_symbol(PHY_VARS_NR_UE *ue,
+                                ssbIndex & 7,
+                                symbIdxInFrame > (fp->slots_per_frame * NR_SYMBOLS_PER_SLOT / 2),
+                                ssb_start_subcarrier,
+-                               rxdataF[aarx],
++                               pbchF[aarx],
+                                false,
+                                nid);
+     // Get channel response to measure timing error
+@@ -1055,7 +1066,7 @@ int nr_process_pbch_symbol(PHY_VARS_NR_UE *ue,
+                        ssbIndex,
+                        nid,
+                        ssb_start_subcarrier,
+-                       rxdataF,
++                       pbchF,
+                        dl_ch_estimates,
+                        pbch_e_rx,
+                        log2_maxh);
+@@ -1109,6 +1120,8 @@ static int pbch_process(PHY_VARS_NR_UE *UE,
+         LOG_E(PHY, "Frame %d, slot %d, SSB Index %d. Error decoding PBCH!\n", proc->frame_rx, proc->nr_slot_rx, *ssbIndex);
+       else
+         T(T_NRUE_PHY_MIB, T_INT(proc->frame_rx), T_INT(proc->nr_slot_rx), T_INT(*ssbIndex), T_BUFFER(pbchResult.decoded_output, 3));
++      // e2e-ts patch (oai-ue-conn-ssb-cancel.patch): state and counters of the neighbour SSB cancellation
++      nr_ue_ssb_cancel_conn_result(UE, proc, *ssbIndex, pbchSuccess == 0);
+       // Measure timing offset if PBCH is present in slot
+       if (UE->no_timing_correction == 0 && pbchSuccess == 0) {
+         sampleShift = nr_adjust_synch_ue(&UE->frame_parms, UE, pbch_ch_est_time, proc->frame_rx, proc->nr_slot_rx, 16384);
