@@ -1,0 +1,21 @@
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch_default_policies.c	2026-12-02 13:25:20.736168666 +0100
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch_default_policies.c	2026-12-02 13:25:20.795974081 +0100
+@@ -133,10 +133,16 @@
+   return n_valid;
+ }
+ 
+-/* A helper function to determine if a UE needs a default grant. */
++/* A helper function to determine if a UE needs a default grant.
++ * e2e-ts patch: a UE with pending UL data (pending_bytes > 0) never needs a default grant for
++ * inactivity. It goes to phase 3 (UEs with data) and gets a grant sized to its buffer.
++ * Reason: with ulsch_max_frame_inactivity = 0 the inactivity limit is one TDD period, and for TDD
++ * the inactivity is counted from the first UL slot of the last scheduled frame (ulsch.c,
++ * nr_ue_ul_inactivity_slots). A busy UE is then marked "long inactive" in some periods and gets
++ * only min_grant_prb (phase 2), which cut the lab UL capacity from 25.8 to about 8 Mbit/s (2 Dec 2026). */
+ static bool needs_default_grant(const nr_ul_candidate_t *c)
+ {
+-  return c->sched_long_inactivity || (c->pending_bytes <= NR_UL_SMALL_BSR_BYTES && c->sr_cnt > 0);
++  return (c->sched_long_inactivity && c->pending_bytes == 0) || (c->pending_bytes <= NR_UL_SMALL_BSR_BYTES && c->sr_cnt > 0);
+ }
+ 
+ /* Orders the candidates the way nr_ul_proportional_fair() allocates them:
