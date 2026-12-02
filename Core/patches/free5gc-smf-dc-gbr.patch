@@ -1,0 +1,23 @@
+diff --git a/internal/context/datapath.go b/internal/context/datapath.go
+index 46908f9..3b407bb 100644
+--- a/internal/context/datapath.go
++++ b/internal/context/datapath.go
+@@ -28,6 +28,17 @@ var standardGbr5QIs = map[int32]struct{}{
+ 	73: {},
+ 	74: {},
+ 	76: {},
++	// e2e-ts patch (free5gc-smf-dc-gbr.patch): Delay-critical GBR 5QIs, TS 23.501 Table 5.7.4-1.
++	// They are GBR QoS flows too (GFBR/MFBR in NAS, NGAP and PFCP). Without them, 5QI 82 is sent as non-GBR.
++	82: {},
++	83: {},
++	84: {},
++	85: {},
++	86: {},
++	87: {},
++	88: {},
++	89: {},
++	90: {},
+ }
+ 
+ // GTPTunnel represents the GTP tunnel information
+ 

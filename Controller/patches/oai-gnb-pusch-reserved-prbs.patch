@@ -1,0 +1,222 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3f3c8de..02a7c66 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1243,6 +1243,7 @@ set (MAC_NR_SRC
+   ${NR_GNB_MAC_DIR}/gNB_scheduler_dlsch_default_policies.c
+   ${NR_GNB_MAC_DIR}/gNB_scheduler_ulsch.c
+   ${NR_GNB_MAC_DIR}/gNB_scheduler_ulsch_default_policies.c
++  ${NR_GNB_MAC_DIR}/nr_ul_pusch_reserve.c
+   ${NR_GNB_MAC_DIR}/gNB_scheduler_primitives.c
+   ${NR_GNB_MAC_DIR}/nr_mac_cell.c
+   ${NR_GNB_MAC_DIR}/gNB_scheduler_phytest.c
+diff --git a/openair2/GNB_APP/MACRLC_nr_paramdef.h b/openair2/GNB_APP/MACRLC_nr_paramdef.h
+index 4d94228..26c1671 100644
+--- a/openair2/GNB_APP/MACRLC_nr_paramdef.h
++++ b/openair2/GNB_APP/MACRLC_nr_paramdef.h
+@@ -58,6 +58,8 @@
+ #define MACRLC_PUCCH_RSSI_THRESHOLD          "pucch_RSSI_Threshold"
+ #define MACRLC_STATS_MAX_UE                  "stats_max_ue"
+ #define MACRLC_SPATIAL_STREAM_IDX            "spatial_stream_index"
++// e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): UL PRBs that PUSCH does not use, PUCCH can (nr_ul_pusch_reserve.h)
++#define MACRLC_PUSCH_RESERVED_PRBS           "pusch_reserved_prbs"
+ 
+ #define HLP_MACRLC_UL_PRBBLACK "SNR threshold to decide whether a PRB will be blacklisted or not"
+ #define HLP_MACRLC_DL_BLER_UP "Upper threshold of BLER to decrease DL MCS"
+@@ -135,6 +137,7 @@
+                                                                                0, .uptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
+   {MACRLC_ANALOG_BEAMFORMING_REMOVED,  NULL,                     0, .strptr=NULL, .defstrval=NULL,            TYPE_STRING,  0}, \
+   {MACRLC_BEAM_WEIGHTS_LIST_REMOVED,   NULL,                     0, .iptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
++  {MACRLC_PUSCH_RESERVED_PRBS,         NULL,                     0, .strptr=NULL, .defstrval=NULL,            TYPE_STRING,  0}, /* e2e-ts patch */ \
+ }
+ // clang-format off
+ 
+@@ -184,6 +187,7 @@
+   { .s2 = { NULL } }, /* Spatial stream index */ \
+   { .s5 = { NULL } }, /* removed set_analog_beamforming */ \
+   { .s5 = { NULL } }, /* removed beam_weights */ \
++  { .s5 = { NULL } }, /* e2e-ts patch: pusch_reserved_prbs */ \
+ }
+ 
+ /*---------------------------------------------------------------------------------------------------------------------------------------------------------*/
+diff --git a/openair2/GNB_APP/gnb_config.c b/openair2/GNB_APP/gnb_config.c
+index 6db6fc7..6404710 100644
+--- a/openair2/GNB_APP/gnb_config.c
++++ b/openair2/GNB_APP/gnb_config.c
+@@ -28,6 +28,7 @@
+ #include "asn_internal.h"
+ #include "LAYER2/NR_MAC_gNB/nr_mac_gNB.h"
+ #include "LAYER2/NR_MAC_gNB/mac_proto.h"
++#include "LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.h" // e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch)
+ #include "common/5g_platform_types.h"
+ #include "common/config/config_paramdesc.h"
+ #include "common/config/config_userapi.h"
+@@ -1874,6 +1875,8 @@ static void config_nr_mac_update_cell(nr_cell_sched_t *cell,
+    cell->min_grant_prb = new_min;
+   }
+   cell->identity_pm = *gpd(macrlc_p, macrlc_np, MACRLC_IDENTITY_PM)->u8ptr;
++  // e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): UL PRBs that PUSCH does not use
++  nr_ul_pusch_reserve_config(cell, *gpd(macrlc_p, macrlc_np, MACRLC_PUSCH_RESERVED_PRBS)->strptr);
+   // PRB Blacklist
+   uint16_t prbbl[MAX_BWP_SIZE] = {0};
+   int num_ulprbbl = get_prb_blacklist(idx, prbbl);
+diff --git a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch.c b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch.c
+index 9c9239f..68a46f8 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_ulsch.c
+@@ -15,6 +15,7 @@
+ #include "LAYER2/nr_rlc/nr_rlc_oai_api.h"
+ #include "openair3/NRPPA/nrppa_gNB_config.h"
+ #include "openair2/F1AP/lib/f1ap_positioning.h"
++#include "nr_ul_pusch_reserve.h" // e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch)
+ 
+ static const uint16_t NR_TRANSFORM_PRECODE_RB_LUT[274] = {
+     0,   1,   2,   3,   4,   5,   6,   6,   8,   9,   10,  10,  12,  12,  12,  15,  16,  16,  18,  18,  20,  20,  20,  20,  24,
+@@ -2248,10 +2249,17 @@ static int nr_ul_schedule(gNB_MAC_INST *nrmac,
+   if (n_beam_valid == 0)
+     return 0;
+ 
++  /* e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): the reserved PRBs are "used" for the PUSCH decisions of
++   * steps 4 to 6 (TDA choice and PRB allocation); restored after step 6, so PUCCH can still use them */
++  nr_ul_pusch_reserve_t pusch_reserve;
++  nr_ul_pusch_reserve_mark(cell, num_beams, sched_frame, sched_slot, &pusch_reserve);
++
+   /* Step 4: TDA selection, picks per-cand TDA, validates retx */
+   int n_valid = nrmac->ul_tda_select(nrmac, cell, candidates, n_cand, sched_frame, sched_slot, k2);
+-  if (n_valid == 0)
++  if (n_valid == 0) {
++    nr_ul_pusch_reserve_restore(cell, &pusch_reserve);
+     return 0;
++  }
+ 
+   const int min_rb = cell->min_grant_prb;
+   int remainUEs[num_beams];
+@@ -2301,6 +2309,8 @@ static int nr_ul_schedule(gNB_MAC_INST *nrmac,
+ 
+     nrmac->ul_rb_alloc(&params, candidates + start, count);
+   }
++  // e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): PUSCH PRBs are chosen, give the reserved PRBs back
++  nr_ul_pusch_reserve_restore(cell, &pusch_reserve);
+ 
+   /* Release beam reservations for candidates the policy rejected (failed
+    * CCE validation, no free RBs, max_num_ue reached, etc.).
+diff --git a/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h b/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
+index c60bc9d..a4b3087 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
+@@ -1300,6 +1300,9 @@ typedef struct nr_cell_sched_s {
+   uint16_t pdu_index;
+   /// UL PRB blacklist (SNR-based)
+   uint16_t ulprbbl[MAX_BWP_SIZE];
++  /// e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): UL PRBs that PUSCH does not use (nr_ul_pusch_reserve.h)
++  uint16_t pusch_reserved_prb[MAX_BWP_SIZE];
++  int num_pusch_reserved;
+   /// NFAPI SCF config request sent to the DU/L1
+   nfapi_nr_config_request_scf_t config;
+   /// Pointers into the current DL_req PDCCH PDU, indexed by CORESET
+diff --git a/openair2/LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.c b/openair2/LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.c
+new file mode 100644
+index 0000000..8f17491
+--- /dev/null
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.c
+@@ -0,0 +1,62 @@
++/* e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): UL PRBs reserved from PUSCH. See nr_ul_pusch_reserve.h. */
++#include "nr_ul_pusch_reserve.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "mac_proto.h" // ul_buffer_index()
++#include "common/utils/LOG/log.h"
++#include "assertions.h"
++
++#define PUSCH_RESERVE_ALL_SYMBOLS 0x3FFF // all 14 symbols of the slot (as ALL_SYMBOLS_TAKEN in gnb_config.c)
++
++void nr_ul_pusch_reserve_config(nr_cell_sched_t *cell, const char *list)
++{
++  cell->num_pusch_reserved = 0;
++  if (list == NULL || list[0] == '\0')
++    return;
++  char *buf = strdup(list);
++  AssertFatal(buf != NULL, "e2e-ts pusch-reserve: no memory\n");
++  char txt[512] = "";
++  int n = 0;
++  char *save = NULL;
++  for (char *pt = strtok_r(buf, ",", &save); pt != NULL; pt = strtok_r(NULL, ",", &save)) {
++    const int rb = atoi(pt);
++    AssertFatal(rb >= 0 && rb < MAX_BWP_SIZE, "e2e-ts pusch-reserve: PRB %d out of range (0..%d)\n", rb, MAX_BWP_SIZE - 1);
++    cell->pusch_reserved_prb[cell->num_pusch_reserved++] = rb;
++    if (n >= 0 && (size_t)n < sizeof(txt))
++      n += snprintf(txt + n, sizeof(txt) - n, "%s%d", n > 0 ? "," : "", rb);
++  }
++  free(buf);
++  LOG_I(NR_MAC, "[e2e-ts pusch-reserve] %d UL PRBs reserved from PUSCH (PUCCH can use them): %s\n", cell->num_pusch_reserved, txt);
++}
++
++void nr_ul_pusch_reserve_mark(nr_cell_sched_t *cell, int num_beams, int sched_frame, int sched_slot, nr_ul_pusch_reserve_t *r)
++{
++  r->index = -1;
++  if (cell->num_pusch_reserved == 0)
++    return;
++  DevAssert(num_beams > 0 && num_beams <= MAX_NUM_BEAM_PERIODS);
++  r->index = ul_buffer_index(sched_frame, sched_slot, cell->frame_structure.numb_slots_frame, cell->vrb_map_UL_size);
++  r->num_beams = num_beams;
++  for (int b = 0; b < num_beams; b++) {
++    uint16_t *map = &cell->common_channels.vrb_map_UL[b][r->index * MAX_BWP_SIZE];
++    for (int i = 0; i < cell->num_pusch_reserved; i++) {
++      const int rb = cell->pusch_reserved_prb[i];
++      r->saved[b][i] = map[rb];
++      map[rb] |= PUSCH_RESERVE_ALL_SYMBOLS;
++    }
++  }
++}
++
++void nr_ul_pusch_reserve_restore(nr_cell_sched_t *cell, nr_ul_pusch_reserve_t *r)
++{
++  if (r->index < 0)
++    return;
++  for (int b = 0; b < r->num_beams; b++) {
++    uint16_t *map = &cell->common_channels.vrb_map_UL[b][r->index * MAX_BWP_SIZE];
++    for (int i = 0; i < cell->num_pusch_reserved; i++)
++      map[cell->pusch_reserved_prb[i]] = r->saved[b][i];
++  }
++  r->index = -1;
++}
+diff --git a/openair2/LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.h b/openair2/LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.h
+new file mode 100644
+index 0000000..6dd9507
+--- /dev/null
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_ul_pusch_reserve.h
+@@ -0,0 +1,32 @@
++/* e2e-ts patch (oai-gnb-pusch-reserved-prbs.patch): UL PRBs that PUSCH does not use, but PUCCH can use.
++ * Problem: two synchronous cells on the same frequency put the PUCCH of their UEs on the same PRBs. The PUSCH of a
++ * UE in one cell can land on these PRBs, and the other cell then misses PUCCH HARQ-ACKs (lab, 2 Dec: UE1 UL load
++ * on DU1 -> 104 PUCCH DTX of UE2 on DU2 in 30 s). ul_prbblacklist cannot protect them: it also blocks the PUCCH
++ * of the own cell (gNB_scheduler_uci.c, PUCCH PRB check).
++ * Method: before the UL PRB allocation of a slot, mark the reserved PRBs as used in the UL PRB map of that slot;
++ * after the allocation, write the old values back. PUCCH allocated before or after keeps these PRBs.
++ * Config: MACRLCs parameter pusch_reserved_prbs = "8,9,10,11"; (PRB numbers, as ul_prbblacklist). No parameter:
++ * no change. Not covered: Msg3 of the random access (own allocation path). */
++#ifndef NR_UL_PUSCH_RESERVE_H
++#define NR_UL_PUSCH_RESERVE_H
++
++#include <stdint.h>
++#include "nr_mac_gNB.h"
++
++/* PRB entries of the UL PRB map before nr_ul_pusch_reserve_mark(), for nr_ul_pusch_reserve_restore() */
++typedef struct {
++  int index; // slot buffer index of the UL PRB map; -1: nothing marked
++  int num_beams;
++  uint16_t saved[MAX_NUM_BEAM_PERIODS][MAX_BWP_SIZE]; // only the reserved PRBs are used
++} nr_ul_pusch_reserve_t;
++
++/* Parse the comma list of PRB numbers into the cell. list NULL or empty: no reserved PRBs. */
++void nr_ul_pusch_reserve_config(nr_cell_sched_t *cell, const char *list);
++
++/* Mark the reserved PRBs as used in the UL PRB map of sched_frame.sched_slot, for all beams. */
++void nr_ul_pusch_reserve_mark(nr_cell_sched_t *cell, int num_beams, int sched_frame, int sched_slot, nr_ul_pusch_reserve_t *r);
++
++/* Write back the values saved by nr_ul_pusch_reserve_mark(). */
++void nr_ul_pusch_reserve_restore(nr_cell_sched_t *cell, nr_ul_pusch_reserve_t *r);
++
++#endif

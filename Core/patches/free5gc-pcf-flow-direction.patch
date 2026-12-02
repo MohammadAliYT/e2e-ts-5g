@@ -1,0 +1,31 @@
+diff --git a/internal/sbi/processor/smpolicy.go b/internal/sbi/processor/smpolicy.go
+index 491c07a..c11f290 100644
+--- a/internal/sbi/processor/smpolicy.go
++++ b/internal/sbi/processor/smpolicy.go
+@@ -290,10 +290,25 @@ func (p *Processor) HandleCreateSmPolicyRequest(
+ 				logger.SmPolicyLog.Errorf("Error occurs when encoding flow despcription: %s\n", err)
+ 			}
+ 
++			// e2e-ts patch (free5gc-pcf-flow-direction.patch): optional "flowDirection" in the flowRule record
++			// (DOWNLINK, UPLINK or BIDIRECTIONAL, TS 29.512 FlowInformation). Without it: DOWNLINK, as before.
++			// A DOWNLINK-only filter is not used by the UE for UL traffic (TS 24.501 9.11.4.13).
++			flowDirection := models.Pcf_SMPolCtrl_FlowDirectionRm_DOWNLINK
++			if dir, okDir := flowRule["flowDirection"].(string); okDir {
++				switch d := models.Pcf_SMPolCtrl_FlowDirectionRm(dir); d {
++				case models.Pcf_SMPolCtrl_FlowDirectionRm_DOWNLINK,
++					models.Pcf_SMPolCtrl_FlowDirectionRm_UPLINK,
++					models.Pcf_SMPolCtrl_FlowDirectionRm_BIDIRECTIONAL:
++					flowDirection = d
++				default:
++					logger.SmPolicyLog.Warnf("flowRule %d: unknown flowDirection %q, use DOWNLINK", i, dir)
++				}
++			}
++
+ 			pccRule := util.CreatePccRule(smPolicyData.PccRuleIdGenerator, precedence, []models.Pcf_SMPolCtrl_FlowInformation{
+ 				{
+ 					FlowDescription: FlowDescriptionStr,
+-					FlowDirection:   models.Pcf_SMPolCtrl_FlowDirectionRm_DOWNLINK,
++					FlowDirection:   flowDirection,
+ 				},
+ 			}, "")
+ 

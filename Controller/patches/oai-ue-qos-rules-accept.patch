@@ -1,0 +1,154 @@
+diff --git a/openair3/NAS/NR_UE/5GS/5GSM/MSG/PduSessionEstablishmentAccept.c b/openair3/NAS/NR_UE/5GS/5GSM/MSG/PduSessionEstablishmentAccept.c
+index 1ef552d..f27a668 100644
+--- a/openair3/NAS/NR_UE/5GS/5GSM/MSG/PduSessionEstablishmentAccept.c
++++ b/openair3/NAS/NR_UE/5GS/5GSM/MSG/PduSessionEstablishmentAccept.c
+@@ -31,12 +31,21 @@ int decode_pdu_session_establishment_accept_msg(pdu_session_establishment_accept
+   /* Decode rule IEs as long as the total length
+     of all IEs (qos_rules->length) is not reached */
+   uint16_t rules_tot_len = 0;
+-  while (rules_tot_len < qos_rules->length)
+-  {
+-    qos_rules->rule[0] = decode_qos_rule(curPtr);
+-    rules_tot_len += get_len_qos_rule(&qos_rules->rule[0]);
+-    curPtr += get_len_qos_rule(&qos_rules->rule[0]);
++  // e2e-ts patch (oai-ue-qos-rules-accept.patch): keep every QoS rule and set num_rules. Before, each rule
++  // overwrote rule[0], so only the last rule was kept. Same loop as the PDU Session Modification Command decoder.
++  uint8_t *rules_end = curPtr + qos_rules->length;
++  int rule_idx = 0;
++  while (rules_tot_len < qos_rules->length && rule_idx < MAX_NUM_QOS_RULES) {
++    qos_rules->rule[rule_idx] = decode_qos_rule(curPtr);
++    const uint16_t rule_len = get_len_qos_rule(&qos_rules->rule[rule_idx]);
++    rules_tot_len += rule_len;
++    curPtr += rule_len;
++    rule_idx++;
+   }
++  qos_rules->num_rules = rule_idx;
++  if (rules_tot_len < qos_rules->length)
++    LOG_W(NAS, "PDU Session Establishment Accept: more than %d QoS rules, the others are ignored\n", MAX_NUM_QOS_RULES);
++  curPtr = rules_end; // the next IE starts after the QoS rules IE, also if rules were ignored
+   // Session-AMBR (M)
+   psea_msg->sess_ambr.length = *curPtr++;
+   curPtr += psea_msg->sess_ambr.length; // skip content
+diff --git a/openair3/NAS/NR_UE/nr_nas_msg.c b/openair3/NAS/NR_UE/nr_nas_msg.c
+index 9fbefce..d5b7e4b 100644
+--- a/openair3/NAS/NR_UE/nr_nas_msg.c
++++ b/openair3/NAS/NR_UE/nr_nas_msg.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "nr_nas_msg.h"
++#include <arpa/inet.h> // inet_ntop(), e2e-ts patch (oai-ue-qos-rules-accept.patch)
+ #include <netinet/in.h>
+ #include "NR_NAS_defs.h"
+ #include <openssl/opensslv.h>
+@@ -1782,6 +1783,90 @@ static const pdu_session_config_t *get_pdu_session_config(const uicc_t *uicc, in
+   return NULL;
+ }
+ 
++/* e2e-ts patch (oai-ue-qos-rules-accept.patch): QFI of the default QoS rule (DQR bit, TS 24.501 9.11.4.13).
++ * If no rule has the DQR bit, the first rule (as before the patch for a single rule). */
++static uint8_t accept_default_qfi(const auth_qos_rule_t *rules)
++{
++  for (int i = 0; i < rules->num_rules; i++)
++    if (rules->rule[i].dqr)
++      return rules->rule[i].qfi;
++  LOG_W(NAS, "PDU Session Establishment Accept: no default QoS rule, use the QFI of the first rule\n");
++  return rules->rule[0].qfi;
++}
++
++/* e2e-ts patch (oai-ue-qos-rules-accept.patch): one packet filter as text, for the log */
++static void accept_pf_text(const packet_filter_decoded_t *pf, char *txt, size_t len)
++{
++  static const char *dir[] = {"reserved", "DL", "UL", "UL+DL"};
++  int n = snprintf(txt, len, "filter %d %s:", pf->pf_id, dir[pf->direction & 3]);
++  for (int c = 0; c < pf->num_components && n > 0 && (size_t)n < len; c++) {
++    const packet_filter_component_t *comp = &pf->components[c];
++    char a[INET_ADDRSTRLEN];
++    switch (comp->type) {
++      case PF_COMP_MATCH_ALL:
++        n += snprintf(txt + n, len - n, " match-all");
++        break;
++      case PF_COMP_IPV4_REMOTE_ADDR:
++      case PF_COMP_IPV4_LOCAL_ADDR:
++        inet_ntop(AF_INET, &comp->value.ipv4.addr, a, sizeof(a));
++        n += snprintf(txt + n, len - n, " %s-addr %s", comp->type == PF_COMP_IPV4_REMOTE_ADDR ? "remote" : "local", a);
++        break;
++      case PF_COMP_PROTOCOL_ID_NEXT_HDR:
++        n += snprintf(txt + n, len - n, " proto %d", comp->value.protocol);
++        break;
++      case PF_COMP_SINGLE_LOCAL_PORT:
++      case PF_COMP_SINGLE_REMOTE_PORT:
++        n += snprintf(txt + n,
++                      len - n,
++                      " %s-port %d",
++                      comp->type == PF_COMP_SINGLE_REMOTE_PORT ? "remote" : "local",
++                      comp->value.single_port);
++        break;
++      case PF_COMP_LOCAL_PORT_RANGE:
++      case PF_COMP_REMOTE_PORT_RANGE:
++        n += snprintf(txt + n,
++                      len - n,
++                      " %s-ports %d-%d",
++                      comp->type == PF_COMP_REMOTE_PORT_RANGE ? "remote" : "local",
++                      comp->value.port_range.port_low,
++                      comp->value.port_range.port_high);
++        break;
++      default:
++        n += snprintf(txt + n, len - n, " type 0x%02x", comp->type);
++        break;
++    }
++  }
++}
++
++/* e2e-ts patch (oai-ue-qos-rules-accept.patch): give the authorized QoS rules of the PDU Session Establishment
++ * Accept to SDAP, for UL packet filter matching (TS 23.501 5.7.1.7). Before, only the PDU Session Modification
++ * Command did this, so all UL went on one QFI. The SDAP entity exists here: RRC processes the radio bearer config
++ * before it gives the NAS message to NAS (nr_rrc_ue_process_rrcReconfiguration()). */
++static void accept_add_qos_rules(const nr_ue_nas_t *nas, int pdu_session_id, const auth_qos_rule_t *rules)
++{
++  for (int i = 0; i < rules->num_rules; i++) {
++    const qos_rule_t *r = &rules->rule[i];
++    if (r->oc != ROC_CREATE_NEW_QOS_RULE) {
++      LOG_W(NAS, "PDU session %d: QoS rule %d with operation code %d in the Accept, ignored\n", pdu_session_id, r->id, r->oc);
++      continue;
++    }
++    LOG_I(NAS,
++          "PDU session %d: QoS rule %d: QFI %d, precedence %d%s, %d packet filters\n",
++          pdu_session_id,
++          r->id,
++          r->qfi,
++          r->precedence,
++          r->dqr ? ", default rule" : "",
++          r->num_packet_filters);
++    for (int j = 0; j < r->num_packet_filters; j++) {
++      char txt[256];
++      accept_pf_text(&r->packet_filters[j], txt, sizeof(txt));
++      LOG_I(NAS, "PDU session %d: QoS rule %d: %s\n", pdu_session_id, r->id, txt);
++    }
++    nr_sdap_qos_rule_add(nas->UE_id, pdu_session_id, r->id, r->qfi, r->precedence, r->dqr, r->packet_filters, r->num_packet_filters);
++  }
++}
++
+ /**
+  * @brief Handle PDU Session Establishment Accept and process decoded message
+  */
+@@ -1843,7 +1928,8 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
+   nas_ue_pdu_tun_t *t = &nas->pdu_tun[sm_header.pdu_session_id];
+ 
+   // Set QFI before starting UE interface thread to avoid early SDUs using 0-initialized QFI.
+-  nr_ue_tun_store_qfi(t, msg.qos_rules.rule->qfi);
++  // e2e-ts patch (oai-ue-qos-rules-accept.patch): QFI of the default QoS rule, not of the first decoded rule
++  nr_ue_tun_store_qfi(t, accept_default_qfi(&msg.qos_rules));
+ 
+   // process PDU Session: pass ID -1 to not append PDU ID to interface
+   bool is_default = pdu == nas->uicc->pdu_sessions; // if first index
+@@ -1867,6 +1953,8 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
+     LOG_W(NAS, "Unhandled PDU session type %d, ignoring PDU session ID %d\n", msg.pdu_type, sm_header.pdu_session_id);
+     return;
+   }
++  // e2e-ts patch (oai-ue-qos-rules-accept.patch): UL packet filter matching for all authorized QoS rules
++  accept_add_qos_rules(nas, sm_header.pdu_session_id, &msg.qos_rules);
+   /* Track active PDU session for later PDU session status IE (24.501 8.2.16.3) */
+   nas->psi_status[sm_header.pdu_session_id] = PDU_SESSION_ACTIVE;
+   // ask RRC to start connected reader for this PSI
+   
