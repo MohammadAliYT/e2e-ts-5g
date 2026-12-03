@@ -4,7 +4,7 @@ The E2E (end-to-end) traffic steering controller of the thesis. It runs as an **
 on FlexRIC's near-RT RIC (RAN Intelligent Controller) and will later also talk to the
 free5GC core.
 
-Current state: **phase 4 "Decide", skeleton** (on top of phase 3 "Act on command", phase 2 "State" and
+Current state: **phase 4 "Decide", rule 1 (coverage)** (on top of phase 3 "Act on command", phase 2 "State" and
 phase 1b "RRC measurements"): it reads MAC (Medium Access Control),
 RLC (Radio Link Control) and KPM (Key Performance Measurement) reports from both DUs
 (Distributed Units) and KPM from the CU (Central Unit). Every second it writes one CSV
@@ -15,8 +15,8 @@ It also reads a copy of every UE MeasurementReport from the CU (RC REPORT style 
 and neighbour RSRP per CU UE ID.
 On a manual command (FIFO, see "Commands") it sends an RC (RAN Control) handover to the
 CU with an explicit target cell, and confirms it from the UE view. With `E2E_DECIDE=1` a
-policy decides per UE every second and writes a decision log (see "Decide"); the skeleton
-policy has no rule yet and always says STAY.
+policy decides per UE every second and writes a decision log (see "Decide"); the policy has one
+rule so far: coverage (S1, S2).
 
 **Never subscribe GTP (148) or PDCP (144) on the CU**: GTP crashed the CU on 19 Nov
 (`read_gtp_sm` asserts one QoS flow per PDU session; the lab has 2 DRBs).
@@ -193,7 +193,14 @@ the target DU, or "NOT confirmed" after `HO_CONFIRM_S` (10 s).
 UE is in-sync there. `HO_TOOL=tools/ho-ctrl.sh tools/hub-ho-test.sh --no-start` runs the
 hub handover test through the controller instead of `xapp_rc_handover`.
 
-## Decide (phase 4, skeleton)
+## Decide (phase 4)
+
+Rule 1, coverage (S1, S2): MOVE to the neighbour DU when the neighbour is at least
+`E2E_COV_MARGIN_DB` stronger than the serving cell in `E2E_COV_REPORTS` new measurement reports
+in a row (new = `nb_t_us` changed), each younger than `E2E_COV_MAX_AGE_S`. A report below the
+margin, a report that is too old, or a change of the serving DU starts the count again. The
+stability check can still block the MOVE (`blocked_by` in the decision log): handover pending,
+hold after a serving-DU change, or target blocked after a NOT confirmed handover.
 
 Switch: `E2E_DECIDE=1` (put it after `env` in the run command). Without it the controller does
 the same as in phase 3 and writes no decision log.

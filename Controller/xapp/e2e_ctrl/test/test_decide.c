@@ -116,22 +116,168 @@ static ue_snap_t snap_strong_neighbour(void)
   return s;
 }
 
-static void test_policy_skeleton(void)
+/* Next 1 s window. new_report: a new measurement report came 0.3 s before the window end,
+ * with the neighbour at nb_rsrp (serving at -90 dBm). */
+static void next_window(ue_snap_t* s, bool new_report, int nb_rsrp)
+{
+  s->now_us += 1000000LL;
+  if (new_report) {
+    s->srv_t_us = s->nb_t_us = s->now_us - 300000;
+    s->srv_rsrp_dbm = -90;
+    s->nb_rsrp_dbm = nb_rsrp;
+    s->n_reports++;
+  }
+}
+
+static decision_t decide(decide_cfg_t const* c, ue_snap_t const* s, policy_mem_t* m)
+{
+  decision_t const d = policy_decide(c, s, m);
+  CHECK(strchr(d.reason, ',') == NULL); /* CSV field */
+  CHECK(strcmp(d.rule, "coverage") == 0);
+  return d;
+}
+
+static void test_coverage_move(void)
 {
   decide_cfg_t c;
   env_clear();
   CHECK(load(&c));
   policy_mem_t m;
   policy_mem_init(&m);
-  ue_snap_t const s = snap_strong_neighbour();
-  for (int i = 0; i < 5; i++) {
-    decision_t const d = policy_decide(&c, &s, &m);
-    CHECK(d.action == DEC_STAY);
-    CHECK(d.target_di == -1);
-    CHECK(d.cause == CAUSE_NONE);
-    CHECK(strcmp(d.rule, "none") == 0);
-    CHECK(strchr(d.reason, ',') == NULL); /* CSV field */
+  ue_snap_t s = snap_strong_neighbour(); /* DU2 10 dB stronger */
+
+  decision_t d = decide(&c, &s, &m); /* report 1 of 2 */
+  CHECK(d.action == DEC_STAY);
+  next_window(&s, false, -80); /* same report seen again: no count */
+  d = decide(&c, &s, &m);
+  CHECK(d.action == DEC_STAY);
+  next_window(&s, true, -80); /* report 2 of 2 */
+  d = decide(&c, &s, &m);
+  CHECK(d.action == DEC_MOVE);
+  CHECK(d.target_di == 1);
+  CHECK(d.cause == CAUSE_COVERAGE);
+  next_window(&s, false, -80); /* still MOVE while the condition holds (the stability check may block it) */
+  CHECK(decide(&c, &s, &m).action == DEC_MOVE);
+
+  /* the serving DU changes (the handover happened): a new count */
+  s.serving_di = 1;
+  s.has_nb = true;
+  s.nb_di = 0;
+  next_window(&s, true, -100); /* DU1 now 10 dB weaker */
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+}
+
+static void test_coverage_margin(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+
+  /* exactly 3 dB counts, 2 dB does not */
+  policy_mem_init(&m);
+  ue_snap_t s = snap_strong_neighbour();
+  next_window(&s, true, -87);
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -87);
+  CHECK(decide(&c, &s, &m).action == DEC_MOVE);
+
+  policy_mem_init(&m);
+  s = snap_strong_neighbour();
+  for (int i = 0; i < 10; i++) {
+    next_window(&s, true, -88);
+    CHECK(decide(&c, &s, &m).action == DEC_STAY);
   }
+}
+
+/* S2: the UE stays near the crossing point (neighbour -1 / +1 dB): never a move */
+static void test_coverage_crossing(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_strong_neighbour();
+  for (int i = 0; i < 40; i++) {
+    next_window(&s, true, (i % 2) ? -89 : -91);
+    CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  }
+}
+
+/* one report below the margin between two above it: the count starts again */
+static void test_coverage_interrupted(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_strong_neighbour();
+  next_window(&s, true, -80);
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -89);
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -80);
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -80);
+  CHECK(decide(&c, &s, &m).action == DEC_MOVE);
+}
+
+/* reports older than cov_max_age_s: no move, and the count starts again */
+static void test_coverage_old_report(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_strong_neighbour();
+  CHECK(decide(&c, &s, &m).action == DEC_STAY); /* 1 of 2 */
+  s.now_us += 2500000LL;                        /* no new report for 2.5 s */
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -80); /* fresh again: only 1 of 2 */
+  CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -80);
+  CHECK(decide(&c, &s, &m).action == DEC_MOVE);
+}
+
+static void test_coverage_no_data(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_strong_neighbour();
+  s.nb_known = false; /* no report yet */
+  s.has_srv = false;
+  for (int i = 0; i < 3; i++) {
+    next_window(&s, false, -80);
+    CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  }
+  /* reports without a neighbour */
+  policy_mem_init(&m);
+  s = snap_strong_neighbour();
+  s.has_nb = false;
+  s.nb_di = -1;
+  for (int i = 0; i < 5; i++) {
+    next_window(&s, true, -80);
+    CHECK(decide(&c, &s, &m).action == DEC_STAY);
+  }
+}
+
+/* E2E_COV_REPORTS=1: the first new report above the margin is enough */
+static void test_coverage_one_report(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  env_set("E2E_COV_REPORTS", "1");
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t const s = snap_strong_neighbour();
+  CHECK(decide(&c, &s, &m).action == DEC_MOVE);
 }
 
 static void test_stability(void)
@@ -178,7 +324,13 @@ int main(void)
   test_cfg_defaults();
   test_cfg_env();
   test_cfg_invalid();
-  test_policy_skeleton();
+  test_coverage_move();
+  test_coverage_margin();
+  test_coverage_crossing();
+  test_coverage_interrupted();
+  test_coverage_old_report();
+  test_coverage_no_data();
+  test_coverage_one_report();
   test_stability();
   printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;

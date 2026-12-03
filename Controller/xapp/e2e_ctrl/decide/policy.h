@@ -2,8 +2,10 @@
  *
  * Pure function: no E2, no lock, no clock (time comes in the snapshot), no global state.
  * Each UE has its own policy_mem_t, which the caller keeps between windows.
- * Now: rules (skeleton: no rule yet, the answer is always STAY). Later a score-based
- * policy can replace the rules behind the same interface (D12).
+ * Now: rules. Rule 1 = coverage (S1, S2): move to the neighbour DU when the neighbour is at least
+ * cov_margin_db stronger than the serving cell in cov_reports new measurement reports in a row, each
+ * younger than cov_max_age_s. The stability check (decide/stability.h) can still block the move.
+ * Later a score-based policy can replace the rules behind the same interface (D12).
  */
 #ifndef E2E_CTRL_POLICY_H
 #define E2E_CTRL_POLICY_H
@@ -30,6 +32,7 @@ typedef struct {
   int64_t last_nb_t_us; /* nb_t_us of the last report counted */
   unsigned n_in_row;    /* new reports in a row with the condition true */
   int cand_di;          /* the target DU of that count, -1 = none */
+  int last_serving_di;  /* serving DU in the last window: a change starts a new count */
 } policy_mem_t;
 
 void policy_mem_init(policy_mem_t* m);
