@@ -1,0 +1,56 @@
+# S2 (ping-pong): UE1 stands at the border. The signal wobbles: DU2 1 dB weaker, then 1 dB stronger,
+# every 3 s for 60 s. UE2 stays near DU2. A good rule keeps UE1 on DU1 (0 handovers).
+# Format: see s1.txt.
+init loss ue1 du2 10
+init loss ue2 du1 10
+# UE1 walks to the border: DU2 1 dB weaker
+0   loss ue1 du2 6
+5   loss ue1 du2 3
+10  loss ue1 du2 1
+# wobble: A = DU2 1 dB weaker (du1 0, du2 1), B = DU2 1 dB stronger (du1 1, du2 0)
+15  loss ue1 du2 0
+15  loss ue1 du1 1
+18  loss ue1 du1 0
+18  loss ue1 du2 1
+21  loss ue1 du2 0
+21  loss ue1 du1 1
+24  loss ue1 du1 0
+24  loss ue1 du2 1
+27  loss ue1 du2 0
+27  loss ue1 du1 1
+30  loss ue1 du1 0
+30  loss ue1 du2 1
+33  loss ue1 du2 0
+33  loss ue1 du1 1
+36  loss ue1 du1 0
+36  loss ue1 du2 1
+39  loss ue1 du2 0
+39  loss ue1 du1 1
+42  loss ue1 du1 0
+42  loss ue1 du2 1
+45  loss ue1 du2 0
+45  loss ue1 du1 1
+48  loss ue1 du1 0
+48  loss ue1 du2 1
+51  loss ue1 du2 0
+51  loss ue1 du1 1
+54  loss ue1 du1 0
+54  loss ue1 du2 1
+57  loss ue1 du2 0
+57  loss ue1 du1 1
+60  loss ue1 du1 0
+60  loss ue1 du2 1
+63  loss ue1 du2 0
+63  loss ue1 du1 1
+66  loss ue1 du1 0
+66  loss ue1 du2 1
+69  loss ue1 du2 0
+69  loss ue1 du1 1
+72  loss ue1 du1 0
+72  loss ue1 du2 1
+75  end
+# set5 has no expect line: its handover count is the ping-pong result.
+expect decide ue1 du1 0
+expect decide ue2 du2 0
+expect set1   ue1 du1 0
+expect set1   ue2 du2 0

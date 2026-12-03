@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Scenario runner: plays a hub timeline (tools/scenarios/<name>.txt) on a fresh lab, once per mode and run.
+# Each run is one line in results/scenario/summary.csv.
+# Usage (runs in the background, survives an SSH drop):
+#   sudo -v && (sudo setsid nohup env MODES="decide set1 set5" RUNS=1 tools/scenario.sh s1 > /tmp/scen.log 2>&1 < /dev/null &)
+#   The run is done when /tmp/scen.log ends with "== done".
+# Settings (environment variables):
+#   MODES     modes to run (default "decide"):
+#             decide = the UE sends A3 reports, the CU does not hand over, the controller rules decide
+#                      (A3_MODE=report, E2E_DECIDE=1)
+#             set1, set5 = 3GPP baselines (TR 36.839 sets): the CU hands over on the UE's A3 report
+#             none   = B0: no A3 report config, no handover
+#             The controller runs in every mode (it records KPM), but it hands over only in mode decide.
+#   RUNS      runs per mode (default 1)
+#   SETTLE_S  seconds from the neighbour check to the timeline start (default 10)
+# Scenario file: see tools/scenarios/s1.txt.
+# Checks per run (the run is valid only if all checks pass):
+#   lab start (both UEs have an IP address), start state (UE1 on DU1, UE2 on DU2),
+#   both UEs report their neighbour cell within 20 s (not in mode none: no measurement config),
+#   hub real-time factor >= 0.98 in the timeline window (test plan D11).
+# Counts per UE in the timeline window, from the UE log (OAI w46 openair2/RRC/NR_UE/rrc_UE.c):
+#   handovers = "Processing reconfigurationWithSync", drops = "Initiating RRC re-establishment".
+# Result: results/scenario/<name>-<mode>-<time>/ (settings.txt with the git hash, the scenario file,
+#   lab-up.log, timeline.log, ctrl.csv, ctrl_decide.csv, ctrl.log, rt.txt, cu.out, hub.out, ue1.log, ue2.log)
+#   and one line per run in results/scenario/summary.csv.
+set -uo pipefail
+export LC_ALL=C
+root=$(cd "$(dirname "$0")/.." && pwd)
+source "$root/RAN/interfaces/lab.env"
+ctrl="$root/upstream/oai/openair2/E2AP/flexric/build/examples/xApp/c/e2e_ctrl/e2e_ctrl"
+name=${1:?usage: tools/scenario.sh <scenario name, for example s1>}
+scen="$root/tools/scenarios/$name.txt"
+MODES=${MODES:-decide}
+RUNS=${RUNS:-1}
+SETTLE_S=${SETTLE_S:-10}
+RT_MIN=0.98
+user=${SUDO_USER:-root}
+out="$root/results/scenario"
+sum="$out/summary.csv"
+ue_log() { echo "$root/results/f1-smoke/ue$1/ue$1.log"; }
+hub_out="$root/results/lab/hub.out"
+ctrl_pid=""
+
+[[ $EUID -eq 0 ]] || { echo "start the script with sudo (see usage)"; exit 1; }
+[[ -f $scen ]] || { echo "no scenario file: $scen"; exit 1; }
+[[ -x $ctrl ]] || { echo "controller not built: $ctrl"; exit 1; }
+ss -HlnS | grep -q ':38412' || { echo "core not running - start the lab once with tools/lab-up.sh first"; exit 1; }
+for m in $MODES; do
+  case $m in decide | set1 | set5 | none) ;; *) echo "unknown mode: $m (decide, set1, set5, none)"; exit 1 ;; esac
+done
+grep -Eq '^[0-9.]+ +end *$' "$scen" || { echo "no end line in $scen"; exit 1; }
+pgrep -x e2e_ctrl >/dev/null && { echo "e2e_ctrl runs already - stop it first (one xApp at a time)"; exit 1; }
+
+# start state: init lines of the scenario (default: UE1 near DU1, UE2 near DU2)
+init=$(sed -n 's/#.*//; s/^init  *//p' "$scen" | sed 's/ *$//' | paste -sd ';')
+init=${init:-loss ue1 du2 10;loss ue2 du1 10}
+
+hub() { echo "$*" | ip netns exec "$RAN_NS" nc -q 1 127.0.0.1 4099 >/dev/null; }
+serving() { # DUs on which CU UE ID $1 is in-sync
+  local s=""
+  for d in du1 du2; do
+    grep -q "CU-UE-ID $1 in-sync" "$root/results/f1-smoke/$d/nrMAC_stats.log" 2>/dev/null && s+="$d,"
+  done
+  s=${s%,}; echo "${s:-none}"; }
+nlines() { local n; n=$(wc -l <"$1" 2>/dev/null); echo "${n:-0}"; }
+count() { # <file> <first line> <text>: number of lines from <first line> on that contain <text>
+  local n; n=$(tail -n +"$2" "$1" 2>/dev/null | grep -cF "$3"); echo "${n:-0}"; }
+now() { date +%s.%N; }
+
+stop_ctrl() {
+  [[ -n $ctrl_pid ]] || return 0
+  kill -TERM "$ctrl_pid" 2>/dev/null   # e2e_ctrl stops on one SIGTERM (Controller/xapp/e2e_ctrl/main.c)
+  wait "$ctrl_pid" 2>/dev/null
+  ctrl_pid=""; }
+cleanup() {
+  stop_ctrl
+  "$root/tools/lab-down.sh" >/dev/null 2>&1
+  chown -R "$user": "$out" 2>/dev/null; }
+trap cleanup EXIT
+
+mkdir -p "$out"
+[[ -f $sum ]] || echo "time,scenario,mode,run,valid,why,rt_min,ue1_ho,ue2_ho,ue1_drops,ue2_drops,ue1_end,ue2_end,ctrl_sent,ctrl_confirmed,result,dir" >"$sum"
+first_line=$(($(nlines "$sum") + 1))
+
+run_one() { # <mode> <run number>
+  local mode=$1 k=$2 a3=$1 run valid=yes why="" rt_min="" result="-" u0=() h=() d=() e=()
+  local hub0 t0 t dl cmd i sent=0 conf=0 envs
+  [[ $mode == decide ]] && a3=report
+  run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$run"
+  cp "$scen" "$run/"
+  {
+    echo "scenario=$name mode=$mode run=$k A3_MODE=$a3 SETTLE_S=$SETTLE_S HUB_INIT='$init'"
+    # git as the user: git refuses a repository of another owner (safe.directory)
+    echo "git $(sudo -u "$user" git -C "$root" rev-parse --short HEAD)$(sudo -u "$user" git -C "$root" diff --quiet HEAD || echo ' + uncommitted changes')"
+  } >"$run/settings.txt"
+  echo "== $name, mode $mode, run $k: $run"
+
+  "$root/tools/lab-down.sh" >/dev/null 2>&1
+  E2E_NEIGH_DIAG=1 A3_MODE=$a3 HUB_DUS=2 HUB_UES=2 HUB_INIT="$init" LAB_MODE=hub \
+    "$root/tools/lab-up.sh" >"$run/lab-up.log" 2>&1
+  if [[ $(grep -cE 'ok +UE[12] has IP' "$run/lab-up.log") != 2 ]]; then
+    valid=no; why="lab start failed"
+  elif [[ $(serving 1) != du1 || $(serving 2) != du2 ]]; then
+    valid=no; why="start state: ue1 on $(serving 1), ue2 on $(serving 2)"
+  fi
+
+  if [[ $valid == yes ]]; then
+    envs=(E2E_CSV="$run/ctrl.csv" XAPP_DURATION=3600)
+    [[ $mode == decide ]] && envs+=(E2E_DECIDE=1)
+    ip netns exec "$RAN_NS" env "${envs[@]}" "$ctrl" >"$run/ctrl.log" 2>&1 &
+    ctrl_pid=$!
+    if [[ $mode != none ]]; then   # mode none: no A3 report config, so no neighbour measurement
+      for ((i = 0; i < 20; i++)); do
+        [[ $(count "$(ue_log 1)" 1 'neighbour PCI 1 ADDED') -ge 1 && $(count "$(ue_log 2)" 1 'neighbour PCI 0 ADDED') -ge 1 ]] && break
+        sleep 1
+      done
+      ((i < 20)) || { valid=no; why="neighbour not reported within 20 s"; }
+    fi
+    sleep "$SETTLE_S"
+    kill -0 "$ctrl_pid" 2>/dev/null || { valid=no; why="controller stopped - see ctrl.log"; ctrl_pid=""; }
+  fi
+
+  if [[ $valid == yes ]]; then
+    for u in 1 2; do u0[u]=$(($(nlines "$(ue_log "$u")") + 1)); done
+    hub0=$(($(nlines "$hub_out") + 1))
+    t0=$(now)
+    while read -r t cmd; do
+      # brackets: without them awk reads "d > 0" as output redirection to a file "0" (3 Dec 2026)
+      dl=$(awk -v a="$t0" -v t="$t" -v n="$(now)" 'BEGIN { d = a + t - n; printf "%.3f", (d > 0 ? d : 0) }')
+      [[ $dl =~ ^[0-9]+\.[0-9]+$ ]] || { valid=no; why="timeline timing failed (delay '$dl')"; break; }
+      sleep "$dl"
+      [[ $cmd == end ]] && break
+      hub "$(tr ';' '\n' <<<"$cmd")"   # all commands of this time in one connection (nc -q 1 waits 1 s)
+      # planned time and real time since the timeline start: the log shows that the timing worked
+      echo "  t=$t (at $(awk -v a="$t0" -v n="$(now)" 'BEGIN { printf "%.1f", n - a }') s) $cmd" | tee -a "$run/timeline.log"
+    done < <(sed 's/#.*//' "$scen" | awk '$1 ~ /^[0-9.]+$/' | sort -s -n -k1,1 |
+      awk '{ t = $1; $1 = ""; sub(/^ +/, "") } NR > 1 && t == p { c = c ";" $0; next } NR > 1 { print p, c } { p = t; c = $0 } END { if (NR) print p, c }')
+
+    for u in 1 2; do
+      h[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Processing reconfigurationWithSync')
+      d[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Initiating RRC re-establishment')
+      e[u]=$(serving "$u")
+    done
+    stop_ctrl
+    sent=$(grep -c 'CONTROL sent' "$run/ctrl.log"); conf=$(grep -c 'confirmed after' "$run/ctrl.log")
+    tail -n +"$hub0" "$hub_out" | grep '\[hub\] rt' >"$run/rt.txt"
+    rt_min=$(awk '{ print $4 }' "$run/rt.txt" | sort -n | head -1)
+    if [[ -z $rt_min ]]; then valid=no; why="no hub rt line in the timeline window"
+    elif ! awk -v r="$rt_min" -v m="$RT_MIN" 'BEGIN { exit !(r >= m) }'; then valid=no; why="rt $rt_min < $RT_MIN"
+    fi
+
+    # expect lines for this mode: all must pass
+    local em eu edu emax n=0 bad=""
+    while read -r _ em eu edu emax; do
+      [[ $em == "$mode" ]] || continue
+      n=$((n + 1)); u=${eu#ue}
+      [[ ${e[u]} == "$edu" ]] || bad+=" $eu end ${e[u]} (expected $edu);"
+      ((h[u] <= emax)) || bad+=" $eu ${h[u]} handovers (max $emax);"
+      ((d[u] == 0)) || bad+=" $eu ${d[u]} drops;"
+    done < <(sed 's/#.*//' "$scen" | awk '$1 == "expect"')
+    ((n > 0)) && { [[ -z $bad ]] && result=PASS || { result=FAIL; why="${why:+$why;}$bad"; }; }
+  fi
+
+  why=${why//,/;}   # one CSV field
+  cp "$root/results/lab/cu.out" "$hub_out" "$(ue_log 1)" "$(ue_log 2)" "$run/" 2>/dev/null
+  echo "$(date -Is),$name,$mode,$k,$valid,\"${why}\",${rt_min:--},${h[1]:--},${h[2]:--},${d[1]:--},${d[2]:--},${e[1]:--},${e[2]:--},$sent,$conf,$result,$(basename "$run")" >>"$sum"
+  echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | $result"
+  stop_ctrl
+  "$root/tools/lab-down.sh" >/dev/null 2>&1
+}
+
+for m in $MODES; do
+  for ((k = 1; k <= RUNS; k++)); do run_one "$m" "$k"; done
+done
+echo "== summary (results/scenario/summary.csv)"
+{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f3-16 | column -t -s,
+echo "== done"

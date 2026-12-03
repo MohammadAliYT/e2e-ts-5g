@@ -10,8 +10,10 @@
 #   UE1_EXTRA='...'            extra nr-uesoftmodem options for UE1 (e.g. --log_config.nr_rrc_log_level debug)
 #   E2E_NEIGH_DIAG=1           both UEs log the neighbour-measurement diag lines (needed by tools/neigh-meas-test.sh;
 #                              default 0 = off; oai-ue-neigh-known-pci.patch)
-#   A3_MODE=ctrl|set1|set5     CU A3 setting (default ctrl: 15 dB, no automatic handover; set1: 3 dB / 480 ms,
-#                              set5: -1 dB / 40 ms, TR 36.839 sets, the CU hands over on A3; RAN/run-node.sh)
+#   A3_MODE=ctrl|set1|set5|report|none
+#                              CU A3 setting (default ctrl: 15 dB, no automatic handover; set1: 3 dB / 480 ms,
+#                              set5: -1 dB / 40 ms, TR 36.839 sets, the CU hands over on A3; report: set5 values,
+#                              the controller decides; none: no A3 reports; other values: error; RAN/run-node.sh)
 # The old modes (normal, gate, gate-samefreq, gate-samefreq-ssb0) are in the git history.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)

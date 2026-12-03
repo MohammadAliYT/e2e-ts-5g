@@ -16,7 +16,7 @@
 # HO_LOAD=<rate>: DL UDP load to the moving UE during each move (tools/traffic.sh), e.g. 10M. Default: no load.
 # HO_DWELL=<s>: extra seconds on the target after the handover (target still HO_GAP dB weaker), before the UE
 #   moves on. tools/ho.sh already waits 3 s. Test of oai-ue-conn-ssb-cancel.patch (T310 = 2 s). Default 0.
-# HO_TOOL=none: 3GPP baseline. The lab starts with A3_MODE=baseline (A3 3 dB / 480 ms). No handover command: the
+# HO_TOOL=none: 3GPP baseline. The lab starts with A3_MODE=set1 (A3 3 dB / 480 ms). No handover command: the
 #   source gets weaker in steps (1..10 dB) and the CU hands over on the UE's A3 report. Column HO: "A3@<gap>dB".
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -81,7 +81,7 @@ ho_test() { # <ue number> <CU UE ID> <from DU> <to DU>
 
 if [[ ${1:-} != --no-start ]]; then
   tools/lab-down.sh
-  a3=${A3_MODE:-ctrl}; [[ ${HO_TOOL:-} == none ]] && a3=${A3_MODE:-baseline}
+  a3=${A3_MODE:-ctrl}; [[ ${HO_TOOL:-} == none ]] && a3=${A3_MODE:-set1}
   HUB_DUS=2 HUB_UES=2 HUB_INIT='loss ue1 du2 10;loss ue2 du1 10' A3_MODE=$a3 LAB_MODE=hub tools/lab-up.sh || exit 1
   sleep 5
 fi

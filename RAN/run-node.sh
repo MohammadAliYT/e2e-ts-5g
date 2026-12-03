@@ -76,7 +76,8 @@ case ${A3_MODE:-ctrl} in
   set5) a3_off=-2; a3_ttt=1 ;;
   report) a3_off=-2; a3_ttt=1 ;;
   none) a3_off=none ;;
-  *)    a3_off="" ;;
+  ctrl) a3_off="" ;;
+  *)    echo "unknown A3_MODE: ${A3_MODE} (ctrl, set1, set5, report, none)" >&2; exit 1 ;;
 esac
 if [[ $node == cu && -n $a3_off ]]; then
   cp "$root/RAN/cu/"*.conf "$work/"
