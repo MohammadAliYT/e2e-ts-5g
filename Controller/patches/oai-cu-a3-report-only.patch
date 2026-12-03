@@ -1,0 +1,335 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ec07a5c..7a4b13c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1175,6 +1175,7 @@ set(L2_NR_SRC
+   ${NR_RRC_DIR}/rrc_gNB_mobility.c
+   ${NR_RRC_DIR}/rrc_gNB_NRPPA.c
+   ${NR_RRC_DIR}/rrc_gNB_nrdc.c
++  ${NR_RRC_DIR}/rrc_gNB_a3_report_only.c
+   )
+ 
+ set(L2_SRC_UE
+diff --git a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c
+index f461d82..2b58ebb 100644
+--- a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c
++++ b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc.c
+@@ -1159,6 +1159,16 @@ void signal_rrc_msg(const gNB_RRC_UE_t *ue, const nr_rrc_class_e nr_channel, con
+   pthread_mutex_unlock(&rc_mutex);
+ }
+ 
++/* e2e-ts patch (oai-cu-a3-report-only.patch): true when at least one RIC subscription asks for
++ * RRC message copies (REPORT style 1, RAN parameter "RRC Message"). The CU uses it as "the controller is there". */
++bool rc_rrc_msg_copy_subscribed(void)
++{
++  pthread_mutex_lock(&rc_mutex);
++  const bool subscribed = rc_subs_data.rs1_param3.data != NULL && seq_arr_size(&rc_subs_data.rs1_param3) > 0;
++  pthread_mutex_unlock(&rc_mutex);
++  return subscribed;
++}
++
+ static void free_aperiodic_subscription(uint32_t ric_req_id)
+ {
+   remove_rc_subs_data(&rc_subs_data, ric_req_id);
+diff --git a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h
+index 0a8a97e..da1eb71 100644
+--- a/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h
++++ b/openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h
+@@ -13,6 +13,9 @@
+ /* e2e-ts: ue = the UE that sent or receives the message (its UE ID goes into the copy if subscribed) */
+ void signal_rrc_msg(const gNB_RRC_UE_t *ue, const nr_rrc_class_e nr_channel, const uint32_t rrc_msg_id, const byte_array_t rrc_ba);
+ 
++/* e2e-ts patch (oai-cu-a3-report-only.patch) */
++bool rc_rrc_msg_copy_subscribed(void);
++
+ void signal_ue_id(const gNB_RRC_UE_t *rrc_ue_context, const uint16_t class, const uint32_t msg_id);
+ 
+ void signal_rrc_state_changed_to(const gNB_RRC_UE_t *rrc_ue_context, const rrc_state_e2sm_rc_e rrc_state);
+diff --git a/openair2/GNB_APP/gnb_config.c b/openair2/GNB_APP/gnb_config.c
+index f5594fe..a49d11c 100644
+--- a/openair2/GNB_APP/gnb_config.c
++++ b/openair2/GNB_APP/gnb_config.c
+@@ -2515,6 +2515,18 @@ static void fill_measurement_configuration(uint8_t gnb_idx, gNB_RRC_INST *rrc)
+ 
+     measurementConfig->a2_event = a2_event;
+   }
++  // e2e-ts patch (oai-cu-a3-report-only.patch): "A3 report only" mode, read before the A3 list
++  GET_PARAMS(A3ro_Params, MEASUREMENT_A3_REPORT_ONLY_PARAMS_DESC, measurement_path);
++  measurementConfig->a3_report_only = *A3ro_Params[MEASUREMENT_A3_REPORT_ONLY_IDX].i64ptr != 0;
++  measurementConfig->a3_report_only_rsrp_floor = *A3ro_Params[MEASUREMENT_A3_REPORT_ONLY_RSRP_FLOOR_IDX].i64ptr;
++  measurementConfig->a3_report_only_margin = *A3ro_Params[MEASUREMENT_A3_REPORT_ONLY_MARGIN_IDX].i64ptr;
++  if (measurementConfig->a3_report_only)
++    LOG_I(GNB_APP,
++          "[e2e-ts a3-report-only] on: the RIC decides on A3 reports; fallback if no RIC subscription, "
++          "serving RSRP < %d dBm, or neighbour stronger by >= %d dB\n",
++          measurementConfig->a3_report_only_rsrp_floor,
++          measurementConfig->a3_report_only_margin);
++
+   // A3 Event Configuration
+   GET_PARAMS_LIST(A3_EventList, A3_EventParams, MEASUREMENT_A3_GLOBALPARAMS_DESC, MEASUREMENT_EVENTS_A3, measurement_path);
+ 
+diff --git a/openair2/GNB_APP/gnb_paramdef.h b/openair2/GNB_APP/gnb_paramdef.h
+index f19ca86..af2ffa6 100644
+--- a/openair2/GNB_APP/gnb_paramdef.h
++++ b/openair2/GNB_APP/gnb_paramdef.h
+@@ -447,6 +447,22 @@ typedef enum {
+   }
+ // clang-format on
+ 
++/* e2e-ts patch (oai-cu-a3-report-only.patch): settings directly in nr_measurement_configuration */
++#define MEASUREMENT_A3_REPORT_ONLY "A3_report_only"
++#define MEASUREMENT_A3_REPORT_ONLY_RSRP_FLOOR "A3_report_only_rsrp_floor"
++#define MEASUREMENT_A3_REPORT_ONLY_MARGIN "A3_report_only_margin"
++// clang-format off
++#define MEASUREMENT_A3_REPORT_ONLY_PARAMS_DESC                                                                                              \
++  {                                                                                                                                         \
++        {MEASUREMENT_A3_REPORT_ONLY, "CU does not hand over on A3 reports, the RIC decides", 0, .i64ptr = NULL, .defint64val = 0, TYPE_INT64, 0}, \
++        {MEASUREMENT_A3_REPORT_ONLY_RSRP_FLOOR, "coverage emergency: serving RSRP below (dBm)", 0, .i64ptr = NULL, .defint64val = -120, TYPE_INT64, 0}, \
++        {MEASUREMENT_A3_REPORT_ONLY_MARGIN, "coverage emergency: neighbour stronger by (dB)", 0, .i64ptr = NULL, .defint64val = 8, TYPE_INT64, 0}, \
++  }
++// clang-format on
++#define MEASUREMENT_A3_REPORT_ONLY_IDX 0
++#define MEASUREMENT_A3_REPORT_ONLY_RSRP_FLOOR_IDX 1
++#define MEASUREMENT_A3_REPORT_ONLY_MARGIN_IDX 2
++
+ #define MEASUREMENT_EVENTS_PCI_ID_IDX 0
+ #define MEASUREMENT_EVENTS_ENABLE_IDX 0
+ #define MEASUREMENT_EVENTS_TIMETOTRIGGER_IDX 1
+diff --git a/openair2/RRC/NR/nr_rrc_defs.h b/openair2/RRC/NR/nr_rrc_defs.h
+index 4d568a1..2620629 100644
+--- a/openair2/RRC/NR/nr_rrc_defs.h
++++ b/openair2/RRC/NR/nr_rrc_defs.h
+@@ -319,6 +319,10 @@ typedef struct {
+   nr_a2_event_t *a2_event;
+   seq_arr_t *a3_event_list;
+   bool is_default_a3_configuration_exists;
++  /* e2e-ts patch (oai-cu-a3-report-only.patch), see rrc_gNB_a3_report_only.h */
++  bool a3_report_only;
++  int a3_report_only_rsrp_floor; // dBm
++  int a3_report_only_margin; // dB
+ } nr_measurement_configuration_t;
+ 
+ /** @brief Per-neighbor cell-specific offsets (TS 38.331), shared by SIB3 and SIB4
+diff --git a/openair2/RRC/NR/rrc_gNB.c b/openair2/RRC/NR/rrc_gNB.c
+index 566dbb3..6410548 100644
+--- a/openair2/RRC/NR/rrc_gNB.c
++++ b/openair2/RRC/NR/rrc_gNB.c
+@@ -85,6 +85,7 @@
+ #include "openair3/NRPPA/nrppa_gNB_measurement_information_transfer.h"
+ #include "rrc_gNB_measurements.h"
+ #include "rrc_gNB_nrdc.h"
++#include "rrc_gNB_a3_report_only.h" // e2e-ts patch (oai-cu-a3-report-only.patch)
+ 
+ #ifdef E2_AGENT
+ #include "openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h"
+@@ -1917,7 +1918,9 @@ static void process_Event_Based_Measurement_Report(gNB_RRC_INST *rrc,
+           }
+         } else if (target_cell && neighbour) {
+           /* we know the cell and are connected to the DU! */
+-          nr_rrc_trigger_f1_ho(rrc, ue, source_cell, target_cell);
++          /* e2e-ts patch (oai-cu-a3-report-only.patch): in "A3 report only" mode the RIC decides */
++          if (nr_rrc_a3ro_allow_a3_ho(rrc, ue, scell_pci, servingCellRSRP, neighbour_pci, neighbourCellRSRP))
++            nr_rrc_trigger_f1_ho(rrc, ue, source_cell, target_cell);
+         } else {
+           LOG_W(NR_RRC, "UE %d: received A3 event for stronger neighbor PCI %d, but no such neighbour in configuration\n", ue->rrc_ue_id, neighbour_pci);
+         }
+@@ -1986,6 +1989,7 @@ static void rrc_gNB_process_MeasurementReport(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
+   if (report_config->choice.reportConfigNR->reportType.present == NR_ReportConfigNR__reportType_PR_periodical) {
+     nr_rrc_count_ss_sinr_dist(rrc, &measurementReport->criticalExtensions.choice.measurementReport->measResults);
+     process_Periodical_Measurement_Report(UE, measurementReport);
++    nr_rrc_a3ro_check_periodical(rrc, UE); // e2e-ts patch (oai-cu-a3-report-only.patch): coverage emergency
+     return;
+   }
+ 
+diff --git a/openair2/RRC/NR/rrc_gNB_a3_report_only.c b/openair2/RRC/NR/rrc_gNB_a3_report_only.c
+new file mode 100644
+index 0000000..80ac212
+--- /dev/null
++++ b/openair2/RRC/NR/rrc_gNB_a3_report_only.c
+@@ -0,0 +1,143 @@
++/*
++ * SPDX-License-Identifier: LicenseRef-CSSL-1.0
++ */
++
++/* e2e-ts patch (oai-cu-a3-report-only.patch): "A3 report only" mode of the CU. See the header. */
++
++#include "rrc_gNB_a3_report_only.h"
++#include "common/utils/LOG/log.h"
++#include "nr_rrc_proto.h"
++#include "rrc_cell_management.h"
++#include "rrc_gNB_mobility.h"
++#ifdef E2_AGENT
++#include "openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h"
++#endif
++
++/* RSRP index (TS 38.133 Table 10.1.6.1-1) to dBm, as in process_Event_Based_Measurement_Report() */
++#define A3RO_RSRP_DBM(idx) ((int)(idx) - 157)
++#define A3RO_NO_RSRP (-1000)
++
++/* True when a RIC subscription asks for RRC message copies (the controller gets the reports). */
++static bool ric_gets_reports(void)
++{
++#ifdef E2_AGENT
++  return rc_rrc_msg_copy_subscribed();
++#else
++  return false;
++#endif
++}
++
++/* Coverage emergency test. Returns the reason, or NULL when there is no emergency. */
++static const char *emergency_reason(const nr_measurement_configuration_t *mc, int serving_rsrp, int neighbour_rsrp)
++{
++  if (serving_rsrp < mc->a3_report_only_rsrp_floor && neighbour_rsrp > serving_rsrp)
++    return "fallback, serving RSRP below floor";
++  if (neighbour_rsrp - serving_rsrp >= mc->a3_report_only_margin)
++    return "fallback, neighbour stronger by margin";
++  return NULL;
++}
++
++static int cell_rsrp(const struct NR_MeasResultNR__measResult__cellResults *cr)
++{
++  if (cr->resultsSSB_Cell != NULL && cr->resultsSSB_Cell->rsrp != NULL)
++    return A3RO_RSRP_DBM(*cr->resultsSSB_Cell->rsrp);
++  if (cr->resultsCSI_RS_Cell != NULL && cr->resultsCSI_RS_Cell->rsrp != NULL)
++    return A3RO_RSRP_DBM(*cr->resultsCSI_RS_Cell->rsrp);
++  return A3RO_NO_RSRP;
++}
++
++bool nr_rrc_a3ro_allow_a3_ho(const gNB_RRC_INST *rrc,
++                             const gNB_RRC_UE_t *ue,
++                             int serving_pci,
++                             int serving_rsrp,
++                             int neighbour_pci,
++                             int neighbour_rsrp)
++{
++  const nr_measurement_configuration_t *mc = &rrc->measurementConfiguration;
++  if (!mc->a3_report_only)
++    return true; /* C1: OAI behaviour */
++
++  const char *action = "none, the RIC decides";
++  bool allow = false;
++  const char *emergency = emergency_reason(mc, serving_rsrp, neighbour_rsrp);
++  if (ue->ho_context != NULL) {
++    action = "none, handover in progress"; /* C5 */
++  } else if (!ric_gets_reports()) {
++    action = "fallback, no RIC subscription"; /* C2 */
++    allow = true;
++  } else if (emergency != NULL) {
++    action = emergency; /* C4 */
++    allow = true;
++  }
++
++  /* C8: one line per A3 report and neighbour */
++  LOG_I(NR_RRC,
++        "[e2e-ts a3-report-only] UE %u A3: serving PCI %d %d dBm, neighbour PCI %d %d dBm: %s\n",
++        ue->rrc_ue_id,
++        serving_pci,
++        serving_rsrp,
++        neighbour_pci,
++        neighbour_rsrp,
++        action);
++  return allow;
++}
++
++void nr_rrc_a3ro_check_periodical(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
++{
++  const nr_measurement_configuration_t *mc = &rrc->measurementConfiguration;
++  if (!mc->a3_report_only || ue->ho_context != NULL || ue->measResults == NULL)
++    return;
++
++  const nr_rrc_cell_container_t *source_cell = rrc_get_pcell_for_ue(rrc, ue);
++  if (source_cell == NULL)
++    return;
++  const NR_MeasResults_t *mr = ue->measResults;
++
++  /* Serving RSRP: the serving MO entry with the PCI of the PCell */
++  int serving_rsrp = A3RO_NO_RSRP;
++  for (int i = 0; i < mr->measResultServingMOList.list.count; i++) {
++    const NR_MeasResultNR_t *s = &mr->measResultServingMOList.list.array[i]->measResultServingCell;
++    if (s->physCellId != NULL && *s->physCellId == source_cell->info.pci)
++      serving_rsrp = cell_rsrp(&s->measResult.cellResults);
++  }
++  if (serving_rsrp == A3RO_NO_RSRP)
++    return;
++  if (mr->measResultNeighCells == NULL || mr->measResultNeighCells->present != NR_MeasResults__measResultNeighCells_PR_measResultListNR)
++    return;
++
++  /* Best F1-connected neighbour (C6: other neighbours are not used here) */
++  const neighbour_cell_configuration_t *cfg = get_neighbour_cell_config(rrc, source_cell->info.cell_id);
++  const NR_MeasResultListNR_t *list = mr->measResultNeighCells->choice.measResultListNR;
++  const nr_rrc_cell_container_t *target_cell = NULL;
++  int best_rsrp = A3RO_NO_RSRP;
++  int best_pci = -1;
++  for (int i = 0; i < list->list.count; i++) {
++    const NR_MeasResultNR_t *n = list->list.array[i];
++    if (n->physCellId == NULL)
++      continue;
++    const int rsrp = cell_rsrp(&n->measResult.cellResults);
++    const nr_neighbour_cell_t *neighbour = get_neighbour_cell_by_pci(cfg, *n->physCellId);
++    const nr_rrc_cell_container_t *cell = neighbour != NULL ? get_cell_by_cell_id(&rrc->cells, neighbour->nrcell_id) : NULL;
++    if (cell != NULL && rsrp > best_rsrp) {
++      best_rsrp = rsrp;
++      best_pci = *n->physCellId;
++      target_cell = cell;
++    }
++  }
++  if (target_cell == NULL)
++    return;
++
++  const char *emergency = emergency_reason(mc, serving_rsrp, best_rsrp);
++  if (emergency == NULL)
++    return; /* C3: the RIC decides */
++
++  LOG_I(NR_RRC,
++        "[e2e-ts a3-report-only] UE %u periodical: serving PCI %d %d dBm, neighbour PCI %d %d dBm: %s\n",
++        ue->rrc_ue_id,
++        source_cell->info.pci,
++        serving_rsrp,
++        best_pci,
++        best_rsrp,
++        emergency);
++  nr_rrc_trigger_f1_ho(rrc, ue, source_cell, target_cell);
++}
+diff --git a/openair2/RRC/NR/rrc_gNB_a3_report_only.h b/openair2/RRC/NR/rrc_gNB_a3_report_only.h
+new file mode 100644
+index 0000000..83326e1
+--- /dev/null
++++ b/openair2/RRC/NR/rrc_gNB_a3_report_only.h
+@@ -0,0 +1,37 @@
++/*
++ * SPDX-License-Identifier: LicenseRef-CSSL-1.0
++ */
++
++/* e2e-ts patch (oai-cu-a3-report-only.patch): "A3 report only" mode of the CU.
++ *
++ * Config (nr_measurement_configuration of the CU):
++ *   A3_report_only            = 1;    0 (default) = OAI behaviour, no change.
++ *   A3_report_only_rsrp_floor = -120; dBm. Serving RSRP below this value = coverage emergency.
++ *   A3_report_only_margin     = 8;    dB. Best neighbour this much stronger than serving = coverage emergency.
++ *
++ * With the flag set, the CU does not start an F1 handover on an A3 report.
++ * The RIC gets the copy of the report and decides. The CU starts the handover itself only:
++ *  - on an A3 report, when no RIC subscription asks for RRC message copies (controller gone),
++ *  - on an A3 or a periodical report, when there is a coverage emergency.
++ * The decision uses no per-UE state. */
++
++#ifndef RRC_GNB_A3_REPORT_ONLY_H
++#define RRC_GNB_A3_REPORT_ONLY_H
++
++#include <stdbool.h>
++#include "nr_rrc_defs.h"
++
++/* Call on an A3 report, for one F1-connected neighbour.
++ * Returns true if the CU must start the F1 handover (OAI behaviour), false if the RIC decides. */
++bool nr_rrc_a3ro_allow_a3_ho(const gNB_RRC_INST *rrc,
++                             const gNB_RRC_UE_t *ue,
++                             int serving_pci,
++                             int serving_rsrp,
++                             int neighbour_pci,
++                             int neighbour_rsrp);
++
++/* Call on a periodical report, after the CU keeps it in ue->measResults.
++ * Starts a fallback F1 handover to the best F1-connected neighbour if there is a coverage emergency. */
++void nr_rrc_a3ro_check_periodical(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue);
++
++#endif

@@ -59,7 +59,7 @@ if inran ss -HlnS | grep -q ':36421'; then echo "  RIC already running"; else
   wait_for "RIC (E2 36421)" 20 "sudo ip netns exec $RAN_NS ss -HlnS | grep -q ':36421'"; fi
 
 echo "== RAN (hub mode)"
-bg cu env A3_MODE="${A3_MODE:-ctrl}" RAN/run-node.sh cu   # sudo drops the variable, so pass it on
+bg cu env A3_MODE="${A3_MODE:-ctrl}" A3_FLOOR="${A3_FLOOR:--120}" A3_MARGIN="${A3_MARGIN:-8}" RAN/run-node.sh cu   # sudo drops the variable, so pass it on
 wait_for "CU (F1-C 38472)" 30 "sudo ip netns exec $RAN_NS ss -HlnS | grep -q ':38472'"
 
 ndu=${HUB_DUS:-2}; nue=${HUB_UES:-2}

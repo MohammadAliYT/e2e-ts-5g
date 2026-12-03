@@ -64,9 +64,13 @@ fi
 #   set1 = A3 offset 3 dB (offset = 6), time to trigger 480 ms (index 9): fewer ping-pongs
 #   set5 = A3 offset -1 dB (offset = -2), time to trigger 40 ms (index 1): fewer handover failures
 #   none = no A3 block: the CU builds no A3 report config (gnb_config.c: empty A3 list), so the UE sends no A3 reports
+#   report = Set-5 A3 values + A3_report_only (oai-cu-a3-report-only.patch): the UE sends A3 reports, the CU does not
+#            hand over, the controller decides. Fallback: no RIC subscription, or coverage emergency
+#            (A3_FLOOR dBm, default -120; A3_MARGIN dB, default 8)
 case ${A3_MODE:-ctrl} in
   set1) a3_off=6;  a3_ttt=9 ;;
   set5) a3_off=-2; a3_ttt=1 ;;
+  report) a3_off=-2; a3_ttt=1 ;;
   none) a3_off=none ;;
   *)    a3_off="" ;;
 esac
@@ -78,6 +82,11 @@ if [[ $node == cu && -n $a3_off ]]; then
   else
     sed -i "/^ *A3 *= *(/,/})/{s/offset *= *[-0-9]*/offset = $a3_off/; s/time_to_trigger *= *[0-9]*/time_to_trigger = $a3_ttt/}" \
       "$work/neighbour.conf"
+    if [[ $A3_MODE == report ]]; then
+      sed -i "/^ *A3 *= *(/i\\  A3_report_only = 1;\\n  A3_report_only_rsrp_floor = ${A3_FLOOR:--120};\\n  A3_report_only_margin = ${A3_MARGIN:-8};" \
+        "$work/neighbour.conf"
+      echo "A3 report only: $(grep -E 'A3_report_only' "$work/neighbour.conf" | tr -s ' ' | tr '\n' ' ')"
+    fi
     echo "A3 $A3_MODE: $(sed -n '/^ *A3 *= *(/,/})/p' "$work/neighbour.conf" | tr -s ' ' | tr '\n' ' ')"
   fi
   config="$work/$(basename "$config")"
