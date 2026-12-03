@@ -7,11 +7,14 @@
  * "ho <CU UE ID> <DU number>" sends an RC handover with that DU's cell as explicit target.
  * Phase 1b: RC REPORT style 1 on the CU gives a copy of every UE MeasurementReport with the UE ID
  * (serving + up to MAX_NB neighbour RSRP per CU UE ID, last columns of the CSV).
+ * Phase 4 (only with E2E_DECIDE=1): every second a policy decides per UE (decide/decide.h) and
+ * writes one decision log row per UE.
  *
  *   e2/       talk to the RAN over E2 (node list, F1 Setup, subscriptions)
  *   collect/  turn E2 reports into state (one file per report type)
  *   state/    DU tables (per RNTI), CU table, UE view (per CU UE ID), cell view, medians
  *   act/      commands (FIFO), handover requests: check, send, confirm
+ *   decide/   phase 4: snapshot, policy, stability check, decision log
  *   loop/     the 1 s control loop
  *   output/   CSV files
  *   config.h  all fixed settings
@@ -26,6 +29,7 @@
 
 #include "act/act.h"
 #include "config.h"
+#include "decide/decide.h"
 #include "e2/nodes.h"
 #include "e2/subscribe_cu.h"
 #include "e2/subscribe_du.h"
@@ -40,6 +44,7 @@ int main(int argc, char* argv[])
   fr_args_t args = init_fr_args(argc, argv);
   csv_open();
   state_csv_open();
+  decide_init(); /* stops here if a decide setting is not valid */
 
   init_xapp_api(&args);
   sleep(1);
@@ -85,6 +90,7 @@ int main(int argc, char* argv[])
   /* 5. shut down in reverse order */
   tick_stop();
   act_stop();
+  decide_close();
   state_csv_close();
   csv_close();
   unsubscribe_cu(&cu_subs);

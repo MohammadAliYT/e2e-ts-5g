@@ -17,10 +17,11 @@
 /* Last request per UE (pending until confirmed or timed out) */
 typedef struct {
   bool used;
-  bool pending;
+  act_outcome_e outcome; /* ACT_PENDING until confirmed or timed out */
   uint32_t cu_ue_id;
   int from_di, to_di;
-  int64_t t_us;  /* time of the CONTROL */
+  int64_t t_us;      /* time of the CONTROL */
+  int64_t t_done_us; /* time of the confirmation or the time-out */
 } req_t;
 
 static req_t g_req[MAX_UE];
@@ -68,7 +69,7 @@ static const char* check(uint32_t id, int to_di, int64_t now, int* from_di, ue_i
   if (v->serving_di == to_di)
     return "UE is already on the target DU";
   req_t const* r = req_find(id, false);
-  if (r != NULL && r->pending)
+  if (r != NULL && r->outcome == ACT_PENDING)
     return "a handover for this UE is pending";
   if (r != NULL && now - r->t_us < HO_COOLDOWN_S * 1000000LL)
     return "cooldown after the last handover request";
@@ -104,10 +105,11 @@ bool act_request(uint32_t id, int to_di, int64_t t_rel)
   ue_table_lock();
   req_t* r = req_find(id, true);
   if (r != NULL) {
-    r->pending = true;
+    r->outcome = ACT_PENDING;
     r->from_di = from_di;
     r->to_di = to_di;
     r->t_us = now;
+    r->t_done_us = 0;
   }
   ue_table_unlock();
   return true;
@@ -148,18 +150,47 @@ void act_check_pending(int64_t t_rel, int64_t now_us)
 {
   for (size_t i = 0; i < MAX_UE; i++) {
     req_t* r = &g_req[i];
-    if (!r->used || !r->pending)
+    if (!r->used || r->outcome != ACT_PENDING)
       continue;
     double const age_s = (now_us - r->t_us) / 1e6;
     ue_view_t const* v = ue_view_find(r->cu_ue_id);
     if (v != NULL && v->serving_di == r->to_di) {
       fprintf(stderr, "[act] t=%" PRId64 " handover CU UE ID %u -> DU%d confirmed after %.1f s (new RNTI %04x)\n", t_rel,
               r->cu_ue_id, r->to_di + 1, age_s, v->rnti);
-      r->pending = false;
+      r->outcome = ACT_CONFIRMED;
+      r->t_done_us = now_us;
     } else if (age_s > HO_CONFIRM_S) {
       fprintf(stderr, "[act] t=%" PRId64 " handover CU UE ID %u -> DU%d NOT confirmed after %d s (serving DU%d)\n", t_rel,
               r->cu_ue_id, r->to_di + 1, HO_CONFIRM_S, v != NULL ? v->serving_di + 1 : 0);
-      r->pending = false;
+      r->outcome = ACT_NOT_CONFIRMED;
+      r->t_done_us = now_us;
     }
+  }
+}
+
+act_status_t act_status(uint32_t id)
+{
+  act_status_t st = {.outcome = ACT_NONE, .to_di = -1};
+  req_t const* r = req_find(id, false);
+  if (r != NULL) {
+    st.outcome = r->outcome;
+    st.to_di = r->to_di;
+    st.t_sent_us = r->t_us;
+    st.t_done_us = r->t_done_us;
+  }
+  return st;
+}
+
+char const* act_outcome_str(act_outcome_e o)
+{
+  switch (o) {
+    case ACT_PENDING:
+      return "pending";
+    case ACT_CONFIRMED:
+      return "confirmed";
+    case ACT_NOT_CONFIRMED:
+      return "not_confirmed";
+    default:
+      return "none";
   }
 }

@@ -29,6 +29,12 @@ add_executable(e2e_ctrl
   state/ue_view.c
   act/cmd_fifo.c
   act/act.c
+  decide/decide_cfg.c
+  decide/policy.c
+  decide/stability.c
+  decide/snapshot_build.c
+  decide/decision_log.c
+  decide/decide.c
   loop/tick.c
   output/csv.c
   output/csv_row.c

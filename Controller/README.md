@@ -4,15 +4,19 @@ The E2E (end-to-end) traffic steering controller of the thesis. It runs as an **
 on FlexRIC's near-RT RIC (RAN Intelligent Controller) and will later also talk to the
 free5GC core.
 
-Current state: **phase 3 "Act on command"** (on top of phase 2 "State"): it reads MAC (Medium Access Control),
+Current state: **phase 4 "Decide", skeleton** (on top of phase 3 "Act on command", phase 2 "State" and
+phase 1b "RRC measurements"): it reads MAC (Medium Access Control),
 RLC (Radio Link Control) and KPM (Key Performance Measurement) reports from both DUs
 (Distributed Units) and KPM from the CU (Central Unit). Every second it writes one CSV
 row per DU entry (DU, RNTI). It also keeps one entry per UE (User Equipment), keyed by
 the CU UE ID: serving DU, current RNTI (Radio Network Temporary Identifier), handovers,
 active/idle and medians. It writes this view to a second CSV (state CSV).
+It also reads a copy of every UE MeasurementReport from the CU (RC REPORT style 1): serving
+and neighbour RSRP per CU UE ID.
 On a manual command (FIFO, see "Commands") it sends an RC (RAN Control) handover to the
-CU with an explicit target cell, and confirms it from the UE view. It makes no
-decisions of its own yet (phase 4).
+CU with an explicit target cell, and confirms it from the UE view. With `E2E_DECIDE=1` a
+policy decides per UE every second and writes a decision log (see "Decide"); the skeleton
+policy has no rule yet and always says STAY.
 
 **Never subscribe GTP (148) or PDCP (144) on the CU**: GTP crashed the CU on 19 Nov
 (`read_gtp_sm` asserts one QoS flow per PDU session; the lab has 2 DRBs).
@@ -23,7 +27,7 @@ decisions of its own yet (phase 4).
 ```
 Controller/
   README.md                this file
-  patches/                 changes to FlexRIC / OAI, kept as git diffs
+  patches/                 changes to FlexRIC / OAI, kept as git diffs; apply order in patches/series
   xapp/e2e_ctrl/           the controller xApp (C)
     main.c                 start -> find DUs -> subscribe -> write CSV -> stop
     config.h               every fixed setting (intervals, slice, DRB numbers, table sizes)
@@ -36,31 +40,45 @@ Controller/
       subscribe_du.c/.h    MAC + RLC + KPM per DU, callbacks -> collect/
       subscribe_cu.c/.h    KPM on the CU, with the GTP/PDCP guard
       rc_handover.c/.h     RC CONTROL style 3 Handover Control to the CU (explicit target NR CGI)
+      rc_meas_sub.c/.h     RC REPORT style 1 on the CU: a copy of every UE MeasurementReport
     collect/               one file per report type: E2 report -> state
       mac.c/.h             MCS, BLER, PUSCH/PUCCH SNR
       rlc.c/.h             byte counters -> DL bytes (DRB 1), UL bytes (DRB 2)
       kpm_values.c/.h      walks the (name, value) pairs of one KPM report
       kpm_du.c/.h          RNTI <-> CU UE ID, DRB.UEThpDl/Ul, RRU.PrbTotDl/Ul, DRB.RlcSduDelayDl
       kpm_cu.c/.h          per CU UE ID: DRB.PdcpSduVolumeDL/UL, amf_ue_ngap_id
+      cu_ue_id.c/.h        the CU UE ID inside a gNB-type E2SM UE ID
+      rc_meas.c/.h         RC REPORT style 1 indications -> state/cu_table (MeasurementReports)
+      meas_report_dec.c/.h decode one MeasurementReport (UPER): serving and neighbour SSB RSRP
     state/
       ue_table.c/.h        DU side: per DU and RNTI, 1 s windows, owns the one lock
       cu_table.c/.h        CU side: per CU UE ID (same lock)
+      cu_meas.c/.h         per CU UE ID: latest serving RSRP and neighbour list (strongest first)
       median.c/.h          median of the last MED_WINDOWS windows
       cell_view.c/.h       per DU: cell PRB use DL/UL (medians), UEs on the DU
       ue_view.c/.h         per CU UE ID: serving DU, RNTI re-map, handovers, active/idle, medians
     act/
       cmd_fifo.c/.h        command FIFO reader ("ho <CU UE ID> <DU number>", "show")
-      act.c/.h             handover requests: check, send (lock released), confirm
+      act.c/.h             handover requests: check, send (lock released), confirm; act_status()
+    decide/                phase 4, only with E2E_DECIDE=1
+      decide.c/.h          the decide step in the 1 s loop: part 1 under the lock, part 2 after it
+      snapshot.h           what the policy sees of one UE (pure data)
+      snapshot_build.c/.h  fill the snapshot from state/ and act/ (lock held)
+      policy.c/.h          snapshot in, decision out (pure: no E2, no lock, no clock)
+      stability.c/.h       hold after a serving-DU change, pending handover, failed target (pure)
+      decide_cfg.c/.h      settings from config.h and environment variables (pure)
+      decision_log.c/.h    decision log CSV
     loop/
-      tick.c/.h            the 1 s control loop (later: decide)
+      tick.c/.h            the 1 s control loop
     output/
       csv.c/.h             main CSV file (one row per DU entry)
       csv_row.c/.h         the main CSV columns; joins the CU entry to the DU row by CU UE ID
       state_csv.c/.h       state CSV (one row per CU UE ID)
+    test/                  unit tests of the pure decide/ modules (own CMake project, no FlexRIC)
 ```
 
-Later phases add `collect/rc_cu.c` (UE measurement reports, phase 1b), `act/`
-(handover, core path switch), `decide/` (rules) and `core/` (free5GC / NEF client).
+Later phases add the rules in `decide/` (coverage S1/S2 first), the core path switch in `act/`
+and `core/` (free5GC / NEF client).
 
 ## Data flow
 
@@ -100,13 +118,13 @@ After adding or renaming a `.c` file, list it in `CMakeLists.txt`.
 
 ```bash
 cd ~/e2e-ts-5g
-sudo ip netns exec e2e-ran \
+sudo ip netns exec e2e-ran env E2E_CSV=<file> XAPP_DURATION=<s> \
   upstream/oai/openair2/E2AP/flexric/build/examples/xApp/c/e2e_ctrl/e2e_ctrl
 ```
 
-Stops with Ctrl+C. CSV path: `$E2E_CSV`, else `e2e_ctrl_<date>_<time>.csv` in the
-current folder. Note: with `sudo`, pass the variable as
-`sudo E2E_CSV=... ip netns exec ...`.
+Stops with Ctrl+C or after `XAPP_DURATION` seconds. CSV path: `$E2E_CSV`, else
+`e2e_ctrl_<date>_<time>.csv` in the current folder (so always set it). `sudo` drops the
+variables, so give them after `env` inside the namespace command as shown.
 
 ## CSV columns
 
@@ -174,4 +192,56 @@ the target DU, or "NOT confirmed" after `HO_CONFIRM_S` (10 s).
 `tools/ho-ctrl.sh <CU UE ID>` writes the command for "the other DU" and waits until the
 UE is in-sync there. `HO_TOOL=tools/ho-ctrl.sh tools/hub-ho-test.sh --no-start` runs the
 hub handover test through the controller instead of `xapp_rc_handover`.
+
+## Decide (phase 4, skeleton)
+
+Switch: `E2E_DECIDE=1` (put it after `env` in the run command). Without it the controller does
+the same as in phase 3 and writes no decision log.
+
+Every 1 s window, for every UE that reported in the window (`loop/tick.c`):
+1. under the lock, after the pending handovers are checked: use the act/ outcome of the UE's last
+   handover request (a NOT confirmed handover blocks its target DU), copy the snapshot, run the
+   policy, and on a MOVE run the stability check;
+2. after the lock and after the FIFO commands: `act_request()` for each allowed MOVE (the same
+   checks as a manual command), then one decision log row per UE.
+
+Settings (start values in `config.h`; the decision log header shows the values used; a value that
+is not valid stops the controller at start):
+
+| Variable | Start value | Meaning |
+|---|---|---|
+| `E2E_COV_MARGIN_DB` | 3 | coverage: neighbour at least this much stronger than the serving cell (dB) |
+| `E2E_COV_MAX_AGE_S` | 2 | coverage: use only measurement reports younger than this (s) |
+| `E2E_COV_REPORTS` | 2 | coverage: condition true in this many new reports in a row (new = `nb_t_us` changed) |
+| `E2E_HOLD_S` | 10 | no move until the UE is this long on its serving DU (after any serving-DU change) |
+| `E2E_FAIL_BLOCK_S` | 30 | a target DU is blocked this long after a NOT confirmed handover of the UE |
+
+Report rate: the CU configures one periodical report per measurement object (2 in the lab), every
+1024 ms; both arrive in the same window. Measured on 3 Dec: 1.90–2.00 reports/s per UE. The 1 s
+tick sees at most one new `nb_t_us` per window, so "new reports in a row" counts report periods.
+
+Decision log: `$E2E_DECIDE_CSV`, else the main CSV path with `_decide` before `.csv`. Lines that
+start with `#` (policy, settings, reference report rate) come before the column names; read it
+with `pandas.read_csv(path, comment="#")`.
+
+| Column | Meaning |
+|---|---|
+| `t_unix`, `t_rel_s`, `cu_ue_id`, `du`, `s_on_du`, `active` | window, UE, serving DU, windows on it, activity |
+| `srv_rsrp_dbm`, `srv_age_ms`, `nb_du`, `nb_rsrp_dbm`, `nb_age_ms`, `n_reports` | latest report: serving RSRP, strongest neighbour that is a known DU, ages, reports since start |
+| `dl_mcs_med`, `dl_bler_med`, `dl_mbps_med`, `ul_mbps_med` | UE medians (state CSV) |
+| `srv_prb_dl_med` … `nb_prb_ul_med` | PRB use medians of the serving and the neighbour cell |
+| `ho_pending` | a handover request of the UE waits for its confirmation |
+| `policy`, `target_du`, `cause`, `rule`, `reason` | what the policy said |
+| `blocked_by` | stability reason when a MOVE was blocked |
+| `action`, `sent` | final action; 1 if the handover CONTROL was sent |
+| `ho_state` | outcome of the UE's last handover request: none, pending, confirmed, not_confirmed |
+
+Unit tests (no FlexRIC, no lab):
+
+```bash
+cd ~/e2e-ts-5g
+cmake -S Controller/xapp/e2e_ctrl/test -B build/e2e_ctrl_test
+cmake --build build/e2e_ctrl_test
+ctest --test-dir build/e2e_ctrl_test --output-on-failure
+```
 

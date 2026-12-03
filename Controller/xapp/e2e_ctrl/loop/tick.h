@@ -4,10 +4,11 @@
  *   1. closes the window of every DU entry (main CSV row, cell load, UE view),
  *   2. closes the CU window,
  *   3. updates the UE view (serving DU, handovers, activity, medians),
- *   4. writes the state CSV.
- *   5. confirms or times out pending handovers (act/act.h),
- *   6. releases the lock and runs the FIFO commands (handover CONTROL, "show").
- * Phase 4 adds "decide" between steps 3 and 6.
+ *   4. confirms or times out pending handovers (act/act.h),
+ *   5. decide, part 1: snapshot, policy, stability check (decide/decide.h, only with E2E_DECIDE=1),
+ *   6. writes the state CSV,
+ *   7. releases the lock and runs the FIFO commands (handover CONTROL, "show"),
+ *   8. decide, part 2: handover requests for the allowed MOVEs, decision log (lock NOT held, R10).
  */
 #ifndef E2E_CTRL_TICK_H
 #define E2E_CTRL_TICK_H

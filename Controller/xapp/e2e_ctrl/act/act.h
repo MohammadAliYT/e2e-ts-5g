@@ -33,4 +33,17 @@ void act_run_commands(int64_t t_rel);
  * ue_view_end_window(), lock held. */
 void act_check_pending(int64_t t_rel, int64_t now_us);
 
+/* State of the last handover request of a UE (from the FIFO or from decide/) */
+typedef enum { ACT_NONE = 0, ACT_PENDING, ACT_CONFIRMED, ACT_NOT_CONFIRMED } act_outcome_e;
+typedef struct {
+  act_outcome_e outcome; /* ACT_NONE: no request sent for this UE */
+  int to_di;
+  int64_t t_sent_us;     /* time of the CONTROL */
+  int64_t t_done_us;     /* time of the confirmation or the time-out; 0 while pending */
+} act_status_t;
+
+/* Read only. Lock held (the lock also protects the request table). */
+act_status_t act_status(uint32_t id);
+char const* act_outcome_str(act_outcome_e o);
+
 #endif

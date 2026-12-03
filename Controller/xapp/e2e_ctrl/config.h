@@ -83,4 +83,27 @@ enum { MAX_NB = 4 };
  * The CU's nrRRC_stats.log prints n - 156 (upper edge), i.e. 1 dB more. */
 #define RSRP_INDEX_TO_DBM 157
 
+/* ---- phase 4: decide (decide/) ---- */
+/* Switch: the controller decides only with E2E_DECIDE=1. Without it, it does the same as in phase 3. */
+#define DECIDE_ENV "E2E_DECIDE"
+/* Decision log: path from this environment variable, else the main CSV path with "_decide" */
+#define DECIDE_CSV_PATH_ENV "E2E_DECIDE_CSV"
+/* Start values (Ali, 3 Dec). Each one can be changed with its environment variable; the decision log
+ * header shows the values used. Limits: decide/decide_cfg.c. */
+#define COV_MARGIN_DB_ENV "E2E_COV_MARGIN_DB" /* coverage: neighbour at least this much stronger (dB) */
+#define COV_MARGIN_DB_DEFAULT 3.0
+#define COV_MAX_AGE_S_ENV "E2E_COV_MAX_AGE_S" /* coverage: use only reports younger than this (s) */
+#define COV_MAX_AGE_S_DEFAULT 2.0
+#define COV_REPORTS_ENV "E2E_COV_REPORTS"     /* coverage: condition true in this many new reports in a row */
+#define COV_REPORTS_DEFAULT 2
+#define HOLD_S_ENV "E2E_HOLD_S"               /* no move until the UE is this long on its serving DU (s) */
+#define HOLD_S_DEFAULT 10.0
+#define FAIL_BLOCK_S_ENV "E2E_FAIL_BLOCK_S"   /* a target DU is blocked this long after a NOT confirmed handover (s) */
+#define FAIL_BLOCK_S_DEFAULT 30.0
+/* MeasurementReport rate per UE, measured on 3 Dec (written into the decision log header).
+ * The CU configures one periodical measId per measObject (MESSAGES/asn1_msg.c:1254), report interval
+ * 1024 ms (rrc_gNB.c:753): 2 reports per period that arrive in the same 1 s window. The 1 s tick sees at most
+ * one change of nb_t_us per window, so "new report" counts periods (about 1 per s), not the 2 reports. */
+#define MEAS_RATE_REF "1.90-2.00 reports/s per UE in pairs every 1.024 s (3 Dec: 9 runs; windows with 2 reports 92-96 %, with 0 3-5 %)"
+
 #endif

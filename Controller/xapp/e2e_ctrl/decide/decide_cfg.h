@@ -1,0 +1,31 @@
+/* decide/decide_cfg.h - the settings of the decide step (phase 4).
+ *
+ * Start values in config.h; each one can be changed with its environment variable.
+ * Pure module: no E2, no lock, no clock. The caller gives the function that reads a variable
+ * (getenv in the controller, a table in the unit tests).
+ */
+#ifndef E2E_CTRL_DECIDE_CFG_H
+#define E2E_CTRL_DECIDE_CFG_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef struct {
+  double cov_margin_db;  /* neighbour at least this much stronger than the serving cell */
+  double cov_max_age_s;  /* use only measurement reports younger than this */
+  unsigned cov_reports;  /* condition true in this many new reports in a row */
+  double hold_s;         /* no move until the UE is this long on its serving DU */
+  double fail_block_s;   /* a target DU is blocked this long after a NOT confirmed handover */
+} decide_cfg_t;
+
+/* Reads one variable: NULL or "" = not set */
+typedef char const* (*decide_env_fn)(char const* name);
+
+/* Start values from config.h, then every variable that is set.
+ * Returns false if a value is not a number or is out of its limits; err then names the variable. */
+bool decide_cfg_load(decide_cfg_t* c, decide_env_fn get, char* err, size_t err_len);
+
+/* One line "key=value ..." for the decision log header (no line end) */
+void decide_cfg_print(decide_cfg_t const* c, char* out, size_t len);
+
+#endif

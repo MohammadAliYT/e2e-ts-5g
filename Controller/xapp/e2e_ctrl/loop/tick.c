@@ -9,6 +9,7 @@
 
 #include "act/act.h"
 #include "config.h"
+#include "decide/decide.h"
 #include "output/csv.h"
 #include "output/state_csv.h"
 #include "state/cell_view.h"
@@ -52,6 +53,7 @@ static void close_window(int64_t t_s)
   cu_table_new_window(now);
   ue_view_end_window(t_rel, now);
   act_check_pending(t_rel, now);
+  decide_window(g_ran, t_s, t_rel, now); /* does nothing without E2E_DECIDE=1 */
   state_csv_write(t_s, t_rel, g_ran->n_du);
   ue_table_unlock();
 
@@ -61,6 +63,7 @@ static void close_window(int64_t t_s)
   /* Act without the lock: a handover CONTROL blocks until the CU answers,
    * and the E2 report callbacks need the lock meanwhile */
   act_run_commands(t_rel);
+  decide_act(t_rel);
 }
 
 static void* tick_thread(void* arg)

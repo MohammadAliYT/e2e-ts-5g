@@ -1,0 +1,31 @@
+# Order in which the patches apply (checked 3 Dec 2026 on a clean export of OAI cb98db5 and FlexRIC 18c3325:
+# all apply in this order, and the result is the same as the lab tree upstream/oai).
+# Some patches change the same files, so other orders fail.
+#
+# OAI patches: in upstream/oai,                       git apply <patch>
+# FlexRIC patches: in upstream/oai/openair2/E2AP/flexric (its own git repository), git apply <patch>
+# Check first with: git apply --check <patch>
+#
+# OAI
+oai-cu-rc-msg-copy-ueid.patch
+oai-gnb-pusch-reserved-prbs.patch
+oai-gnb-ul-alloc-from-top.patch
+oai-gtp-sm-multi-qos.patch
+oai-kpm-du-rnti.patch
+oai-pbchsim-2cell.patch
+oai-ue-cell-rsrp.patch
+oai-ue-ho-ssb-cancel.patch
+oai-ue-neigh-detect.patch
+oai-ue-neigh-known-pci.patch
+oai-ue-qos-rules-accept.patch
+oai-ue-rrc-rsrp-report.patch
+oai-ue-ssb-arfcn-in-phy.patch
+oai-ul-default-grant-data.patch
+oai-cu-a3-report-only.patch
+oai-gnb-dl-alloc-from-top.patch
+oai-ue-conn-ssb-cancel.patch
+oai-ue-meas-reset-reest.patch
+# FlexRIC
+flexric-add-e2e-ctrl.patch
+flexric-moni-no-cu-gtp.patch
+flexric-rc-handover-select-ue.patch
