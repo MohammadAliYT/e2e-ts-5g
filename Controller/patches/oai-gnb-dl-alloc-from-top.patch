@@ -1,0 +1,151 @@
+diff --git a/openair2/GNB_APP/MACRLC_nr_paramdef.h b/openair2/GNB_APP/MACRLC_nr_paramdef.h
+index 6c4721c..3892bf0 100644
+--- a/openair2/GNB_APP/MACRLC_nr_paramdef.h
++++ b/openair2/GNB_APP/MACRLC_nr_paramdef.h
+@@ -62,6 +62,8 @@
+ #define MACRLC_PUSCH_RESERVED_PRBS           "pusch_reserved_prbs"
+ // e2e-ts patch (oai-gnb-ul-alloc-from-top.patch): 1 = small UL grants from the top of the band (nr_ul_alloc_dir.h)
+ #define MACRLC_UL_ALLOC_FROM_TOP             "ul_alloc_from_top"
++// e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): 1 = DL allocations from the top of the band
++#define MACRLC_DL_ALLOC_FROM_TOP             "dl_alloc_from_top"
+ 
+ #define HLP_MACRLC_UL_PRBBLACK "SNR threshold to decide whether a PRB will be blacklisted or not"
+ #define HLP_MACRLC_DL_BLER_UP "Upper threshold of BLER to decrease DL MCS"
+@@ -141,6 +143,7 @@
+   {MACRLC_BEAM_WEIGHTS_LIST_REMOVED,   NULL,                     0, .iptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
+   {MACRLC_PUSCH_RESERVED_PRBS,         NULL,                     0, .strptr=NULL, .defstrval=NULL,            TYPE_STRING,  0}, /* e2e-ts patch */ \
+   {MACRLC_UL_ALLOC_FROM_TOP,           NULL,                     0, .uptr=NULL,   .defintval=0,               TYPE_UINT,    0}, /* e2e-ts patch */ \
++  {MACRLC_DL_ALLOC_FROM_TOP,           NULL,                     0, .uptr=NULL,   .defintval=0,               TYPE_UINT,    0}, /* e2e-ts patch */ \
+ }
+ // clang-format off
+ 
+@@ -192,6 +195,7 @@
+   { .s5 = { NULL } }, /* removed beam_weights */ \
+   { .s5 = { NULL } }, /* e2e-ts patch: pusch_reserved_prbs */ \
+   { .s5 = { NULL } }, /* e2e-ts patch: ul_alloc_from_top */ \
++  { .s5 = { NULL } }, /* e2e-ts patch: dl_alloc_from_top */ \
+ }
+ 
+ /*---------------------------------------------------------------------------------------------------------------------------------------------------------*/
+diff --git a/openair2/GNB_APP/gnb_config.c b/openair2/GNB_APP/gnb_config.c
+index c783de2..f5594fe 100644
+--- a/openair2/GNB_APP/gnb_config.c
++++ b/openair2/GNB_APP/gnb_config.c
+@@ -1881,6 +1881,10 @@ static void config_nr_mac_update_cell(nr_cell_sched_t *cell,
+   cell->ul_alloc_from_top = *gpd(macrlc_p, macrlc_np, MACRLC_UL_ALLOC_FROM_TOP)->uptr != 0;
+   if (cell->ul_alloc_from_top)
+     LOG_I(NR_MAC, "[e2e-ts ul-alloc] small UL grants from the top of the band (ul_alloc_from_top = 1)\n");
++  // e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): DL allocations from the top of the band
++  cell->dl_alloc_from_top = *gpd(macrlc_p, macrlc_np, MACRLC_DL_ALLOC_FROM_TOP)->uptr != 0;
++  if (cell->dl_alloc_from_top)
++    LOG_I(NR_MAC, "[e2e-ts dl-alloc] DL allocations from the top of the band (dl_alloc_from_top = 1)\n");
+   // PRB Blacklist
+   uint16_t prbbl[MAX_BWP_SIZE] = {0};
+   int num_ulprbbl = get_prb_blacklist(idx, prbbl);
+diff --git a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch_default_policies.c b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch_default_policies.c
+index cbe7e2b..71a9d57 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch_default_policies.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch_default_policies.c
+@@ -17,6 +17,7 @@
+ /*MAC*/
+ #include "nr_mac_gNB.h"
+ #include "mac_proto.h"
++#include "nr_ul_alloc_dir.h" // e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): also used for DL
+ #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
+ 
+ /*TAG*/
+@@ -204,14 +205,16 @@ int nr_dl_proportional_fair(const nr_dl_sched_params_t *params, nr_dl_candidate_
+     int needed_rbs = cand->retx_rbSize;
+     uint16_t *vrb_map = params->vrb_map[cand->alloc_beam_idx];
+     int rbStart, rbSize;
+-    if (!get_rb_alloc(needed_rbs,
+-                      cand->bwp_size,
+-                      cand->bwp_start,
+-                      cand->bwp_size,
+-                      vrb_map,
+-                      cand->alloc_slbitmap,
+-                      &rbStart,
+-                      &rbSize))
++    // e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): first fit from the top if dl_alloc_from_top
++    if (!nr_ul_get_rb_alloc_dir(needed_rbs,
++                                cand->bwp_size,
++                                cand->bwp_start,
++                                cand->bwp_size,
++                                vrb_map,
++                                cand->alloc_slbitmap,
++                                params->cell->dl_alloc_from_top,
++                                &rbStart,
++                                &rbSize))
+       continue;
+ 
+     COMMIT_ALLOC(params, cand, rbStart, needed_rbs, cand->sched_pdsch.mcs, n_scheduled);
+@@ -225,14 +228,16 @@ int nr_dl_proportional_fair(const nr_dl_sched_params_t *params, nr_dl_candidate_
+ 
+     uint16_t *vrb_map = params->vrb_map[cand->alloc_beam_idx];
+     int rbStart, rbSize;
+-    if (!get_rb_alloc(min_rbSize,
+-                      cand->bwp_size,
+-                      cand->bwp_start,
+-                      cand->bwp_size,
+-                      vrb_map,
+-                      cand->alloc_slbitmap,
+-                      &rbStart,
+-                      &rbSize))
++    // e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): first fit from the top if dl_alloc_from_top
++    if (!nr_ul_get_rb_alloc_dir(min_rbSize,
++                                cand->bwp_size,
++                                cand->bwp_start,
++                                cand->bwp_size,
++                                vrb_map,
++                                cand->alloc_slbitmap,
++                                params->cell->dl_alloc_from_top,
++                                &rbStart,
++                                &rbSize))
+       continue;
+ 
+     COMMIT_ALLOC(params, cand, rbStart, min_rbSize, cand->sched_pdsch.mcs, n_scheduled);
+@@ -306,7 +311,16 @@ int nr_dl_proportional_fair(const nr_dl_sched_params_t *params, nr_dl_candidate_
+     }
+     int rbStart, rbSize;
+     uint16_t *vrb_map = params->vrb_map[cand->alloc_beam_idx];
+-    if (!get_rb_alloc(min_rbSize, rb_req, cand->bwp_start, cand->bwp_size, vrb_map, cand->alloc_slbitmap, &rbStart, &rbSize))
++    // e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): first fit from the top if dl_alloc_from_top
++    if (!nr_ul_get_rb_alloc_dir(min_rbSize,
++                                rb_req,
++                                cand->bwp_start,
++                                cand->bwp_size,
++                                vrb_map,
++                                cand->alloc_slbitmap,
++                                params->cell->dl_alloc_from_top,
++                                &rbStart,
++                                &rbSize))
+       continue;
+ 
+     int mcs = cand->sched_pdsch.mcs;
+diff --git a/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h b/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
+index 2c98e3c..9e7dbec 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_mac_gNB.h
+@@ -1305,6 +1305,8 @@ typedef struct nr_cell_sched_s {
+   int num_pusch_reserved;
+   /// e2e-ts patch (oai-gnb-ul-alloc-from-top.patch): small UL grants from the top of the band (nr_ul_alloc_dir.h)
+   bool ul_alloc_from_top;
++  /// e2e-ts patch (oai-gnb-dl-alloc-from-top.patch): DL allocations first fit from the top of the band
++  bool dl_alloc_from_top;
+   /// NFAPI SCF config request sent to the DU/L1
+   nfapi_nr_config_request_scf_t config;
+   /// Pointers into the current DL_req PDCCH PDU, indexed by CORESET
+diff --git a/openair2/LAYER2/NR_MAC_gNB/nr_ul_alloc_dir.h b/openair2/LAYER2/NR_MAC_gNB/nr_ul_alloc_dir.h
+index 2d36573..4bf01cf 100644
+--- a/openair2/LAYER2/NR_MAC_gNB/nr_ul_alloc_dir.h
++++ b/openair2/LAYER2/NR_MAC_gNB/nr_ul_alloc_dir.h
+@@ -24,7 +24,7 @@ int nr_ul_largest_block_alloc(const uint16_t *vrb_map,
+                               int *rb_start);
+ 
+ /* As get_rb_alloc() (first fit, rbSize_min..rbSize_max PRBs), from PRB 0 up (from_top false, OAI behaviour) or from
+- * the highest PRB down (from_top true). */
++ * the highest PRB down (from_top true). Not UL-specific: oai-gnb-dl-alloc-from-top.patch uses it for DL too. */
+ bool nr_ul_get_rb_alloc_dir(int rbSize_min,
+                             int rbSize_max,
+                             int bwpStart,
+                             
