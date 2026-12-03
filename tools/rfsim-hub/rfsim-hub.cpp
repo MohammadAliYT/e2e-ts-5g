@@ -13,9 +13,10 @@
 // and until it sends data it counts as silence up to that time (as add_client() does in OAI).
 // Only antenna 0 of each node is used (the lab is 1x1).
 //
-// Build: g++ -O3 -march=native -std=c++17 -Wall -o rfsim-hub rfsim-hub.cpp
+// Build: g++ -O3 -g -march=native -std=c++17 -Wall -pthread -o rfsim-hub rfsim-hub.cpp
 // Run (in the RAN namespace):
-//   rfsim-hub --du 4043 --du 4044 --ue 4051 --ue 4052 --ctrl 4099 [--rate 61440000]
+//   rfsim-hub --du 4043 --du 4044 --ue 4051 --ue 4052 --ctrl 4099 [--rate 61440000] [--realtime]
+//   --realtime: never release samples ahead of wall-clock time (+2 ms); the lab then runs at most at real time.
 // Control (text, one command per line), e.g.  echo show | nc -q1 127.0.0.1 4099
 //   loss <ueN> <duN> <dB>     path loss of one UE-DU link (both directions)
 //   noise <node> <dBFS>|off   receiver noise of one node (std per I/Q = 32767*10^(dBFS/20), as in OAI)
@@ -43,6 +44,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 struct Header {
   uint32_t size;  // samples per antenna
@@ -89,8 +93,13 @@ struct Node {
   uint64_t sil_ts = 0;
   double noise_std = 0;  // 0 = off
   double noise_dbfs = 0;
+  // per-destination work buffers and noise generator state (used only by this node's worker thread)
+  std::vector<float> acc_r, acc_i;
+  std::vector<C16> out;
+  uint32_t rng = 2463534242u;
   // counters
   uint64_t rx_blocks = 0, tx_blocks = 0, rx_bytes = 0, tx_bytes = 0;
+  uint64_t cap_limited = 0;  // release rounds limited by the real-time cap (since the last stats line)
 };
 
 static std::vector<Node> nodes;
@@ -98,9 +107,16 @@ static std::vector<std::vector<double>> loss_db;  // [ue][du]
 static int ep = -1;
 static double rate = 61440000.0;
 static uint64_t frontier = 0;  // latest sample time seen or sent; time base for new clients
+static uint64_t stats_frontier = 0;  // frontier at the last stats line (real-time factor)
+// Real-time cap (--realtime): the hub releases no sample later than wall-clock time + CAP_MARGIN_S.
+// cap_ts grows with wall time; it never falls below what is already released (no stall) and never
+// gets more than CAP_MARGIN_S ahead of the frontier (no catch-up burst after a slow phase).
+static const double CAP_MARGIN_S = 0.002;
+static bool rt_cap = false;
+static double cap_wall = 0, cap_ts = 0;
+static uint64_t cap_R = UINT64_MAX;  // limit for this release round (read by the workers)
 static volatile sig_atomic_t stop_flag = 0;
 static std::vector<float> gauss;
-static uint32_t rng_state = 2463534242u;
 
 static double now_s()
 {
@@ -126,12 +142,12 @@ static void hlog(const char *fmt, ...)
   fflush(stdout);
 }
 
-static inline float gauss_next()
+static inline float gauss_next(uint32_t &st)
 {
-  rng_state ^= rng_state << 13;
-  rng_state ^= rng_state >> 17;
-  rng_state ^= rng_state << 5;
-  return gauss[rng_state & (gauss.size() - 1)];
+  st ^= st << 13;
+  st ^= st >> 17;
+  st ^= st << 5;
+  return gauss[st & (gauss.size() - 1)];
 }
 
 static int listen_on(int port)
@@ -397,11 +413,15 @@ static void release(Node &d, double now)
   } else {
     d.silence = false;
   }
+  if (R > cap_R) {
+    R = cap_R;
+    d.cap_limited++;
+  }
   if (R <= d.sent_ts)
     return;
 
-  static std::vector<float> acc_r, acc_i;
-  static std::vector<C16> out;
+  std::vector<float> &acc_r = d.acc_r, &acc_i = d.acc_i;
+  std::vector<C16> &out = d.out;
   for (uint64_t t = d.sent_ts; t < R;) {
     uint32_t cnt = (uint32_t)std::min<uint64_t>(R - t, MAX_OUT_BLOCK);
     acc_r.assign(cnt, 0.0f);
@@ -424,8 +444,8 @@ static void release(Node &d, double now)
     for (uint32_t k = 0; k < cnt; k++) {
       float r = acc_r[k], im = acc_i[k];
       if (ns > 0) {
-        r += ns * gauss_next();
-        im += ns * gauss_next();
+        r += ns * gauss_next(d.rng);
+        im += ns * gauss_next(d.rng);
       }
       out[k].r = (int16_t)std::max(-32768.0f, std::min(32767.0f, rintf(r)));
       out[k].i = (int16_t)std::max(-32768.0f, std::min(32767.0f, rintf(im)));
@@ -434,7 +454,50 @@ static void release(Node &d, double now)
     t += cnt;
   }
   d.sent_ts = R;
-  bump_frontier(R);
+}
+
+// ---------- parallel release: one worker thread per destination ----------
+// The main thread reads all sockets first (it writes the source rings). Then it starts one round:
+// every worker runs release() for its own destination. Nobody writes a ring during a round.
+struct Pool {
+  std::mutex m;
+  std::condition_variable cv_go, cv_done;
+  uint64_t gen = 0;  // round number
+  int pending = 0;   // workers not finished in this round
+  double now = 0;    // wall time of this round
+  bool quit = false;
+  std::vector<std::thread> th;
+};
+static Pool pool;
+
+static void worker(uint32_t i)
+{
+  uint64_t seen = 0;
+  for (;;) {
+    double now;
+    {
+      std::unique_lock<std::mutex> lk(pool.m);
+      pool.cv_go.wait(lk, [&] { return pool.quit || pool.gen != seen; });
+      if (pool.quit)
+        return;
+      seen = pool.gen;
+      now = pool.now;
+    }
+    release(nodes[i], now);
+    std::lock_guard<std::mutex> lk(pool.m);
+    if (--pool.pending == 0)
+      pool.cv_done.notify_one();
+  }
+}
+
+static void release_all(double now)
+{
+  std::unique_lock<std::mutex> lk(pool.m);
+  pool.now = now;
+  pool.pending = (int)nodes.size();
+  pool.gen++;
+  pool.cv_go.notify_all();
+  pool.cv_done.wait(lk, [] { return pool.pending == 0; });
 }
 
 static Node *find_node(const std::string &name)
@@ -538,6 +601,10 @@ int main(int argc, char **argv)
   int ctrl_port = 0, ndu = 0, nue = 0;
   for (int a = 1; a < argc; a++) {
     std::string o = argv[a];
+    if (o == "--realtime") {
+      rt_cap = true;
+      continue;
+    }
     if (a + 1 >= argc)
       usage();
     if (o == "--du" || o == "--ue") {
@@ -551,6 +618,7 @@ int main(int argc, char **argv)
       ctrl_port = atoi(argv[++a]);
     } else if (o == "--rate") {
       rate = atof(argv[++a]);
+
     } else {
       usage();
     }
@@ -570,6 +638,10 @@ int main(int argc, char **argv)
     nodes[i].lfd = listen_on(nodes[i].port);
     ep_add(nodes[i].lfd, EPOLLIN, tag_of(T_LISTEN, i));
   }
+  for (uint32_t i = 0; i < nodes.size(); i++) {
+    nodes[i].rng = 2463534242u + 7919u * i;  // different noise per destination
+    pool.th.emplace_back(worker, i);
+  }
   int ctrl_lfd = -1;
   std::vector<int> ctrl_fds;
   std::vector<std::string> ctrl_bufs;
@@ -580,7 +652,7 @@ int main(int argc, char **argv)
   hlog("listening: ");
   for (const Node &n : nodes)
     printf("%s:%d ", n.name.c_str(), n.port);
-  printf("ctrl:%d rate %.0f S/s\n", ctrl_port, rate);
+  printf("ctrl:%d rate %.0f S/s realtime cap %s\n", ctrl_port, rate, rt_cap ? "on" : "off");
   fflush(stdout);
 
   double last_stats = now_s();
@@ -636,11 +708,39 @@ int main(int argc, char **argv)
       }
     }
     double now = now_s();
+    if (rt_cap) {
+      uint64_t min_sent = UINT64_MAX;
+      for (const Node &n : nodes)
+        if (n.fd >= 0)
+          min_sent = std::min(min_sent, n.sent_ts);
+      if (cap_wall == 0) {
+        cap_wall = now;
+        cap_ts = (double)frontier;
+      }
+      cap_ts += (now - cap_wall) * rate;
+      cap_wall = now;
+      cap_ts = std::min(cap_ts, (double)frontier + CAP_MARGIN_S * rate);  // no credit after a slow phase
+      if (min_sent != UINT64_MAX)
+        cap_ts = std::max(cap_ts, (double)min_sent);  // never below what is already released
+      cap_R = (uint64_t)cap_ts;
+    }
+    release_all(now);
     for (uint32_t i = 0; i < nodes.size(); i++) {
-      release(nodes[i], now);
+      bump_frontier(nodes[i].sent_ts);
       flush_node(i);
     }
     if (now - last_stats >= 10.0) {
+      // real-time factor = simulated seconds / wall seconds (1.0 = real time)
+      const double rt = (double)(frontier - stats_frontier) / rate / (now - last_stats);
+      uint64_t limited = 0;
+      for (Node &n : nodes) {
+        limited += n.cap_limited;
+        n.cap_limited = 0;
+      }
+      hlog("rt %.3f (+%lu samples in %.1f s at %.0f S/s; realtime cap %s, limited %lu releases)\n", rt,
+           (unsigned long)(frontier - stats_frontier), now - last_stats, rate, rt_cap ? "on" : "off",
+           (unsigned long)limited);
+      stats_frontier = frontier;
       last_stats = now;
       for (const Node &n : nodes)
         if (n.fd >= 0)
@@ -654,5 +754,12 @@ int main(int argc, char **argv)
     }
   }
   hlog("stopping\n");
+  {
+    std::lock_guard<std::mutex> lk(pool.m);
+    pool.quit = true;
+  }
+  pool.cv_go.notify_all();
+  for (std::thread &t : pool.th)
+    t.join();
   return 0;
 }

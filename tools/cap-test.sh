@@ -14,15 +14,15 @@
 #   sudo -v && (sudo setsid nohup tools/cap-test.sh > /tmp/cap-run.log 2>&1 < /dev/null &)
 #   With settings: ... sudo setsid nohup env CASES=B tools/cap-test.sh ...
 # Result: results/cap/run-<time>/ (link: results/cap/latest):
-#   run.log, settings.txt, ctrl.csv, ctrl.log, ue1-<dl|ul>-<case>.txt
+#   run.log, settings.txt, ctrl.csv, ctrl.log, cpu.csv (%CPU per component), ue1-<dl|ul>-<case>.txt
 # Summary: python3 -I tools/cap-summary.py
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 source "$root/RAN/interfaces/lab.env"
 ctrl="$root/upstream/oai/openair2/E2AP/flexric/build/examples/xApp/c/e2e_ctrl/e2e_ctrl"
 CASES=${CASES:-A B}
-DL_RATES_A=${DL_RATES_A:-10M 20M 30M 40M 50M 60M 80M}
-UL_RATES_A=${UL_RATES_A:-2M 4M 5M 6M 7M 8M}
+DL_RATES_A=${DL_RATES_A:-10M 20M 30M 40M 50M 60M 70M 80M 90M 100M}
+UL_RATES_A=${UL_RATES_A:-10M 15M 20M 25M 30M}
 DL_RATES_B=${DL_RATES_B:-6M 8M 10M 12M 14M 16M 20M}
 UL_RATES_B=${UL_RATES_B:-2M 3M 4M 5M 6M 7M}
 STEP_S=${STEP_S:-15}
@@ -31,6 +31,7 @@ BG_DL=${BG_DL:-5M}
 BG_UL=${BG_UL:-1M}
 user=${SUDO_USER:-root}
 ctrl_pid=""
+cpu_pid=""
 
 [[ $EUID -eq 0 ]] || { echo "start the script with sudo (see usage)"; exit 1; }
 [[ -x $ctrl ]] || { echo "controller not built: $ctrl"; exit 1; }
@@ -46,6 +47,11 @@ printf '%s\n' "CASES=$CASES" "DL_RATES_A=$DL_RATES_A" "UL_RATES_A=$UL_RATES_A" \
 # Stop the UE2 load and the controller. Runs at the end and if the script stops early.
 cleanup() {
   pkill -INT -f "iperf3 -c [^ ]+ -p 520[34] " 2>/dev/null
+  if [[ -n $cpu_pid ]]; then
+    kill "$cpu_pid" 2>/dev/null
+    wait "$cpu_pid" 2>/dev/null
+    cpu_pid=""
+  fi
   if [[ -n $ctrl_pid ]]; then
     kill -INT "$ctrl_pid" 2>/dev/null
     wait "$ctrl_pid" 2>/dev/null
@@ -84,6 +90,8 @@ echo "== start controller ($run)"
 E2E_CSV="$run/ctrl.csv" XAPP_DURATION=7200 ip netns exec "$RAN_NS" "$ctrl" >"$run/ctrl.log" 2>&1 &
 ctrl_pid=$!
 sleep 5
+"$root/tools/cpu-log.sh" "$run/cpu.csv" &
+cpu_pid=$!
 kill -0 "$ctrl_pid" 2>/dev/null || { echo "controller stopped - see $run/ctrl.log"; exit 1; }
 
 for c in $CASES; do

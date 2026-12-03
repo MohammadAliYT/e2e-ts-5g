@@ -29,6 +29,7 @@ case "$node" in
     if [[ "$node" == du2 ]]; then ip=$F1_DU2_IP; hub_port=4044; fi
     args=(
       --rfsim
+      -E
       '--MACRLCs.[0].local_n_address' "$ip"
       '--MACRLCs.[0].remote_n_address' "$F1_CU_IP"
       '--rfsimulator.[0].serveraddr' 127.0.0.1
