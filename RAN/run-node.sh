@@ -30,6 +30,10 @@ case "$node" in
     args=(
       --rfsim
       -E
+      # No thread pool: LDPC and other pool tasks run in the calling thread. OAI help text for --thread-pool
+      # (executables/softmodem-common.h): "use N for no pool ... recommended with rfsim". Measured 3 Dec 2026
+      # (2 UEs, DL load per UE): rt 0.98 at 10 + 10 Mbit/s with N, 0.73-0.75 with the default pool (8 threads).
+      --thread-pool N
       '--MACRLCs.[0].local_n_address' "$ip"
       '--MACRLCs.[0].remote_n_address' "$F1_CU_IP"
       '--rfsimulator.[0].serveraddr' 127.0.0.1

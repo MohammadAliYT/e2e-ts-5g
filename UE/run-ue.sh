@@ -28,6 +28,10 @@ conf="$root/UE/$ue.hub.conf"
 # Radio: band n78, 3450.72 MHz, 106 PRBs, numerology 1 (30 kHz subcarrier spacing), SSB offset 516
 # -E: three-quarter sampling (FFT 1536, 46.08 MS/s): the lab then runs in real time (rt 1.00, 2 Dec)
 radio=(-C 3450720000 -r 106 --numerology 1 --band 78 --ssb 516 -E)
+# --thread-pool N: no thread pool, LDPC decoding runs in the DL actor thread. OAI help text for --thread-pool
+# (executables/softmodem-common.h): "use N for no pool ... recommended with rfsim". Measured 3 Dec 2026
+# (2 UEs, DL load per UE): rt 0.98 at 10 + 10 Mbit/s with N, 0.73-0.75 with the default pool (8 threads).
+tpool=(--thread-pool N)
 # RFsim client of the hub (quoted: [0] would otherwise be a shell glob pattern)
 rfsim=('--rfsimulator.[0].serveraddr' "$ran_ip" '--rfsimulator.[0].serverport' "$hub_port")
 
@@ -36,4 +40,4 @@ mkdir -p "$work"; cd "$work"
 # E2E_NEIGH_DIAG=1: neighbour-measurement diag lines (oai-ue-neigh-known-pci.patch); sudo drops it, so pass it on
 sudo ip netns exec "$ns" env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" \
   "$root/upstream/oai/cmake_targets/ran_build/build/nr-uesoftmodem" \
-  -O "$conf" --rfsim "${radio[@]}" "${rfsim[@]}" "$@" 2>&1 | tee "$ue.log"
+  -O "$conf" --rfsim "${radio[@]}" "${tpool[@]}" "${rfsim[@]}" "$@" 2>&1 | tee "$ue.log"
