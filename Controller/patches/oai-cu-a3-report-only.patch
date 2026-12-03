@@ -143,10 +143,10 @@ index 566dbb3..6410548 100644
  
 diff --git a/openair2/RRC/NR/rrc_gNB_a3_report_only.c b/openair2/RRC/NR/rrc_gNB_a3_report_only.c
 new file mode 100644
-index 0000000..80ac212
+index 0000000..af0e366
 --- /dev/null
 +++ b/openair2/RRC/NR/rrc_gNB_a3_report_only.c
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,223 @@
 +/*
 + * SPDX-License-Identifier: LicenseRef-CSSL-1.0
 + */
@@ -154,6 +154,8 @@ index 0000000..80ac212
 +/* e2e-ts patch (oai-cu-a3-report-only.patch): "A3 report only" mode of the CU. See the header. */
 +
 +#include "rrc_gNB_a3_report_only.h"
++#include <time.h>
++#include <string.h>
 +#include "common/utils/LOG/log.h"
 +#include "nr_rrc_proto.h"
 +#include "rrc_cell_management.h"
@@ -231,15 +233,85 @@ index 0000000..80ac212
 +  return allow;
 +}
 +
-+void nr_rrc_a3ro_check_periodical(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
++/* Outcome of one periodical check. The module counts the outcomes per UE and writes one summary line per UE
++ * every 10 s, so an exit without a fallback is visible in the log without one line per report. */
++typedef enum {
++  A3RO_P_NO_EMERGENCY,
++  A3RO_P_FALLBACK,
++  A3RO_P_HO_IN_PROGRESS,
++  A3RO_P_NO_MEAS,
++  A3RO_P_NO_PCELL,
++  A3RO_P_NO_SERVING_RSRP,
++  A3RO_P_NO_NEIGHBOUR_LIST,
++  A3RO_P_NO_F1_NEIGHBOUR,
++  A3RO_P_NUM
++} a3ro_p_outcome_t;
++
++static const char *const a3ro_p_name[A3RO_P_NUM] = {"no emergency",
++                                                    "fallback",
++                                                    "handover in progress",
++                                                    "no measurement results",
++                                                    "no PCell",
++                                                    "no serving RSRP",
++                                                    "no neighbour list",
++                                                    "no F1-connected neighbour"};
++
++/* Counters per UE slot (slot = CU UE ID modulo A3RO_SLOTS). Used only by the RRC task thread. */
++#define A3RO_SLOTS 64
++#define A3RO_SUMMARY_S 10.0
++static struct {
++  uint32_t ue_id;
++  uint32_t n[A3RO_P_NUM];
++} a3ro_p_stats[A3RO_SLOTS];
++static double a3ro_p_last_summary;
++
++static double mono_s(void)
++{
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC, &ts);
++  return ts.tv_sec + ts.tv_nsec * 1e-9;
++}
++
++/* Count one outcome. Every A3RO_SUMMARY_S seconds: one line per UE that had checks, then reset. */
++static void count_periodical(const gNB_RRC_UE_t *ue, a3ro_p_outcome_t outcome)
++{
++  const uint32_t slot = ue->rrc_ue_id % A3RO_SLOTS;
++  if (a3ro_p_stats[slot].ue_id != ue->rrc_ue_id) {
++    memset(&a3ro_p_stats[slot], 0, sizeof(a3ro_p_stats[slot]));
++    a3ro_p_stats[slot].ue_id = ue->rrc_ue_id;
++  }
++  a3ro_p_stats[slot].n[outcome]++;
++
++  const double now = mono_s();
++  if (a3ro_p_last_summary == 0)
++    a3ro_p_last_summary = now;
++  if (now - a3ro_p_last_summary < A3RO_SUMMARY_S)
++    return;
++  a3ro_p_last_summary = now;
++  for (int i = 0; i < A3RO_SLOTS; i++) {
++    char text[256];
++    int len = 0;
++    for (int k = 0; k < A3RO_P_NUM; k++) {
++      if (a3ro_p_stats[i].n[k] > 0 && len < (int)sizeof(text))
++        len += snprintf(text + len, sizeof(text) - len, "%s%s %u", len ? ", " : "", a3ro_p_name[k], a3ro_p_stats[i].n[k]);
++    }
++    if (len > 0)
++      LOG_I(NR_RRC, "[e2e-ts a3-report-only] UE %u periodical checks (last %.0f s): %s\n", a3ro_p_stats[i].ue_id, A3RO_SUMMARY_S, text);
++    memset(a3ro_p_stats[i].n, 0, sizeof(a3ro_p_stats[i].n));
++  }
++}
++
++static a3ro_p_outcome_t check_periodical(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
 +{
 +  const nr_measurement_configuration_t *mc = &rrc->measurementConfiguration;
-+  if (!mc->a3_report_only || ue->ho_context != NULL || ue->measResults == NULL)
-+    return;
++  if (ue->ho_context != NULL)
++    return A3RO_P_HO_IN_PROGRESS;
++  if (ue->measResults == NULL)
++    return A3RO_P_NO_MEAS;
 +
 +  const nr_rrc_cell_container_t *source_cell = rrc_get_pcell_for_ue(rrc, ue);
 +  if (source_cell == NULL)
-+    return;
++    return A3RO_P_NO_PCELL;
 +  const NR_MeasResults_t *mr = ue->measResults;
 +
 +  /* Serving RSRP: the serving MO entry with the PCI of the PCell */
@@ -250,9 +322,9 @@ index 0000000..80ac212
 +      serving_rsrp = cell_rsrp(&s->measResult.cellResults);
 +  }
 +  if (serving_rsrp == A3RO_NO_RSRP)
-+    return;
++    return A3RO_P_NO_SERVING_RSRP;
 +  if (mr->measResultNeighCells == NULL || mr->measResultNeighCells->present != NR_MeasResults__measResultNeighCells_PR_measResultListNR)
-+    return;
++    return A3RO_P_NO_NEIGHBOUR_LIST;
 +
 +  /* Best F1-connected neighbour (C6: other neighbours are not used here) */
 +  const neighbour_cell_configuration_t *cfg = get_neighbour_cell_config(rrc, source_cell->info.cell_id);
@@ -274,11 +346,11 @@ index 0000000..80ac212
 +    }
 +  }
 +  if (target_cell == NULL)
-+    return;
++    return A3RO_P_NO_F1_NEIGHBOUR;
 +
 +  const char *emergency = emergency_reason(mc, serving_rsrp, best_rsrp);
 +  if (emergency == NULL)
-+    return; /* C3: the RIC decides */
++    return A3RO_P_NO_EMERGENCY; /* C3: the RIC decides */
 +
 +  LOG_I(NR_RRC,
 +        "[e2e-ts a3-report-only] UE %u periodical: serving PCI %d %d dBm, neighbour PCI %d %d dBm: %s\n",
@@ -289,13 +361,21 @@ index 0000000..80ac212
 +        best_rsrp,
 +        emergency);
 +  nr_rrc_trigger_f1_ho(rrc, ue, source_cell, target_cell);
++  return A3RO_P_FALLBACK;
++}
++
++void nr_rrc_a3ro_check_periodical(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
++{
++  if (!rrc->measurementConfiguration.a3_report_only)
++    return; /* C1: OAI behaviour, no counters, no log */
++  count_periodical(ue, check_periodical(rrc, ue));
 +}
 diff --git a/openair2/RRC/NR/rrc_gNB_a3_report_only.h b/openair2/RRC/NR/rrc_gNB_a3_report_only.h
 new file mode 100644
-index 0000000..83326e1
+index 0000000..fce791a
 --- /dev/null
 +++ b/openair2/RRC/NR/rrc_gNB_a3_report_only.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,39 @@
 +/*
 + * SPDX-License-Identifier: LicenseRef-CSSL-1.0
 + */
@@ -329,7 +409,9 @@ index 0000000..83326e1
 +                             int neighbour_rsrp);
 +
 +/* Call on a periodical report, after the CU keeps it in ue->measResults.
-+ * Starts a fallback F1 handover to the best F1-connected neighbour if there is a coverage emergency. */
++ * Starts a fallback F1 handover to the best F1-connected neighbour if there is a coverage emergency.
++ * Counts the outcome of each check per UE and writes one summary line per UE every 10 s
++ * ("[e2e-ts a3-report-only] UE <id> periodical checks (last 10 s): ..."). */
 +void nr_rrc_a3ro_check_periodical(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue);
 +
 +#endif

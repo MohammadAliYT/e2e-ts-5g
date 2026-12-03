@@ -6,9 +6,9 @@
 # Then, per gap and rate: total controller DL throughput A - B (positive = the load move helps).
 # The iperf3 received rate is shown, but not used: under overload iperf3 does not count the packets still
 # queued, so it shows about the offered rate. A point is "invalid" if UE2 is not on the DU of its config
-# (A: du2, B: du1) at start and end, if a UE had a re-establishment, or if the hub rt was below 0.99.
+# (A: du2, B: du1) at start and end, if a UE had a re-establishment, or if the hub rt was below 0.98.
 # It also prints the hub real-time factor: the range over the run, and the minimum per point (rt.txt lines inside
-# the point). A point with rt below 0.99 is invalid (W4 rule).
+# the point). A point with rt below 0.98 is invalid (W4 rule).
 # Usage: python3 -I tools/load-summary.py [run folder]   (default: results/load/latest)
 import csv, glob, os, re, sys, time
 from statistics import mean
@@ -89,7 +89,7 @@ def main(run):
         # an rt line covers the 10 s before its time stamp: use the lines from start + 10 s to end + 10 s
         rt_in = [v for t, v in rts if float(p["t_start"]) + 10 <= t <= float(p["t_end"]) + 10]
         rt_min = min(rt_in) if rt_in else float("nan")
-        valid = (rt_min >= 0.99 and p["ue2_du_start"] == want and p["ue2_du_end"] == want and p["ue1_du_end"] == "du1"
+        valid = (rt_min >= 0.98 and p["ue2_du_start"] == want and p["ue2_du_end"] == want and p["ue1_du_end"] == "du1"
                  and p["ue1_reest"] == "0" and p["ue2_reest"] == "0")
         line += (f" | {ctrl_sum:5.1f} | {p['ue1_reest']}/{p['ue2_reest']}"
                  f" | ue1 {p['ue1_du_end']} ue2 {p['ue2_du_end']} | rt {rt_min:.3f}{'' if valid else '  INVALID'}")

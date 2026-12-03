@@ -92,11 +92,21 @@ hub loss ue1 du1 0; hub loss ue1 du2 10; hub loss ue2 du1 0
 echo "== config A: UE2 on DU2 (the weaker cell)"
 for g in $GAPS; do
   hub loss ue2 du2 "$g"; sleep 3
-  for r in $RATES; do point A "$g" "$r"; done
+  for r in $RATES; do
+    # If UE2 left DU2 (link failure, re-establishment on DU1), more A points would measure config B: stop config A.
+    [[ $(serving 2) == du2 ]] || { echo "  UE2 left DU2 (serving: $(serving 2)) - rest of config A skipped"; break 2; }
+    point A "$g" "$r"
+  done
 done
 
 echo "== handover: UE2 to DU1"
-"$root/tools/ho.sh" 2
+# tools/ho.sh always moves the UE to the other DU. If UE2 already fell back to DU1 (link failure on DU2
+# during config A), a handover would send it to DU2. So hand over only if UE2 is on DU2.
+case $(serving 2) in
+  du2) "$root/tools/ho.sh" 2 ;;
+  du1) echo "  UE2 is already on DU1 (fell back during config A) - no handover" ;;
+  *)   echo "  UE2 serving DU unknown ($(serving 2)) - config B skipped"; exit 1 ;;
+esac
 [[ $(serving 2) == du1 ]] || { echo "UE2 not on DU1 after the handover (serving: $(serving 2)) - config B skipped"; exit 1; }
 
 echo "== config B: both UEs on DU1"
