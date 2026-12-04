@@ -18,10 +18,17 @@
 #   lab start (both UEs have an IP address), start state (UE1 on DU1, UE2 on DU2),
 #   both UEs report their neighbour cell within 20 s (not in mode none: no measurement config),
 #   hub real-time factor >= 0.98 in the timeline window (test plan D11).
+#   Recorded too: neigh_s = seconds until both UEs reported their neighbour; cu_fallbacks = handovers that
+#   the CU started by itself in mode decide (oai-cu-a3-report-only.patch: "A3: ...: fallback, ..." lines and
+#   the "fallback <n>" counts of the 10 s summary lines). In mode decide it must be 0: the controller decides.
 # Counts per UE in the timeline window, from the UE log (OAI w46 openair2/RRC/NR_UE/rrc_UE.c):
 #   handovers = "Processing reconfigurationWithSync", drops = "Initiating RRC re-establishment".
+# Ping per UE to the DN (data network) during the timeline, every 0.2 s: loss in % and the longest time
+#   without a reply (gap, in s; about the interruption time of a handover or drop). The ping is also the
+#   UE's traffic: without traffic the UE detects no radio link failure from RLC retransmissions (hypothesis,
+#   B0 run of 3 Dec: UE1 stayed on DU1 at 10 dB with 0 drops).
 # Result: results/scenario/<name>-<mode>-<time>/ (settings.txt with the git hash, the scenario file,
-#   lab-up.log, timeline.log, ctrl.csv, ctrl_decide.csv, ctrl.log, rt.txt, cu.out, hub.out, ue1.log, ue2.log)
+#   lab-up.log, timeline.log, ping1.txt, ping2.txt, ctrl.csv, ctrl_decide.csv, ctrl.log, rt.txt, cu.out, hub.out, ue1.log, ue2.log)
 #   and one line per run in results/scenario/summary.csv.
 set -uo pipefail
 export LC_ALL=C
@@ -66,6 +73,10 @@ nlines() { local n; n=$(wc -l <"$1" 2>/dev/null); echo "${n:-0}"; }
 count() { # <file> <first line> <text>: number of lines from <first line> on that contain <text>
   local n; n=$(tail -n +"$2" "$1" 2>/dev/null | grep -cF "$3"); echo "${n:-0}"; }
 now() { date +%s.%N; }
+ping_eval() { # <ping -D output>: "<loss %> <longest gap between replies, s>" ("100 -" without any reply)
+  awk '/bytes from/ { t = substr($1, 2, length($1) - 2) + 0; if (p) { g = t - p; if (g > m) m = g }; p = t }
+       /packets transmitted/ { tx = $1; rx = $4 }
+       END { if (!tx) { print "- -"; exit } if (!p) { print "100 -"; exit } printf "%.1f %.1f\n", 100 * (tx - rx) / tx, m }' "$1"; }
 
 stop_ctrl() {
   [[ -n $ctrl_pid ]] || return 0
@@ -79,12 +90,15 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$out"
-[[ -f $sum ]] || echo "time,scenario,mode,run,valid,why,rt_min,ue1_ho,ue2_ho,ue1_drops,ue2_drops,ue1_end,ue2_end,ctrl_sent,ctrl_confirmed,result,dir" >"$sum"
+head="time,scenario,mode,run,valid,why,rt_min,ue1_ho,ue2_ho,ue1_drops,ue2_drops,ue1_loss_pct,ue2_loss_pct,ue1_gap_s,ue2_gap_s,ue1_end,ue2_end,ctrl_sent,ctrl_confirmed,cu_fallbacks,neigh_s,result,dir"
+# an older summary with other columns: keep it under a new name
+[[ -f $sum && $(head -1 "$sum") != "$head" ]] && mv "$sum" "$out/summary-old-$(date +%Y%m%d-%H%M%S).csv"
+[[ -f $sum ]] || echo "$head" >"$sum"
 first_line=$(($(nlines "$sum") + 1))
 
 run_one() { # <mode> <run number>
   local mode=$1 k=$2 a3=$1 run valid=yes why="" rt_min="" result="-" u0=() h=() d=() e=()
-  local hub0 t0 t dl cmd i sent=0 conf=0 envs
+  local hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=()
   [[ $mode == decide ]] && a3=report
   run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"
@@ -115,7 +129,7 @@ run_one() { # <mode> <run number>
         [[ $(count "$(ue_log 1)" 1 'neighbour PCI 1 ADDED') -ge 1 && $(count "$(ue_log 2)" 1 'neighbour PCI 0 ADDED') -ge 1 ]] && break
         sleep 1
       done
-      ((i < 20)) || { valid=no; why="neighbour not reported within 20 s"; }
+      ((i < 20)) && nw=$i || { valid=no; why="neighbour not reported within 20 s"; }
     fi
     sleep "$SETTLE_S"
     kill -0 "$ctrl_pid" 2>/dev/null || { valid=no; why="controller stopped - see ctrl.log"; ctrl_pid=""; }
@@ -124,6 +138,13 @@ run_one() { # <mode> <run number>
   if [[ $valid == yes ]]; then
     for u in 1 2; do u0[u]=$(($(nlines "$(ue_log "$u")") + 1)); done
     hub0=$(($(nlines "$hub_out") + 1))
+    cu0=$(($(nlines "$root/results/lab/cu.out") + 1))
+    for u in 1 2; do
+      ns=UE${u}_NS
+      ip netns exec "${!ns}" ping -D -n -i 0.2 -W 1 -I "ue$u" "$DN_IP" >"$run/ping$u.txt" 2>&1 &
+      pp[u]=$!
+    done
+    sleep 1
     t0=$(now)
     while read -r t cmd; do
       # brackets: without them awk reads "d > 0" as output redirection to a file "0" (3 Dec 2026)
@@ -138,12 +159,17 @@ run_one() { # <mode> <run number>
       awk '{ t = $1; $1 = ""; sub(/^ +/, "") } NR > 1 && t == p { c = c ";" $0; next } NR > 1 { print p, c } { p = t; c = $0 } END { if (NR) print p, c }')
 
     for u in 1 2; do
+      kill -INT "${pp[u]}" 2>/dev/null; wait "${pp[u]}" 2>/dev/null   # SIGINT: ping prints its summary
+      read -r "lo[u]" "gp[u]" < <(ping_eval "$run/ping$u.txt")
       h[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Processing reconfigurationWithSync')
       d[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Initiating RRC re-establishment')
       e[u]=$(serving "$u")
     done
     stop_ctrl
     sent=$(grep -c 'CONTROL sent' "$run/ctrl.log"); conf=$(grep -c 'confirmed after' "$run/ctrl.log")
+    fb=$(tail -n +"$cu0" "$root/results/lab/cu.out" | awk '/a3-report-only\] UE [0-9]+ A3: .*: fallback/ { n++ }
+      /a3-report-only\] UE [0-9]+ periodical checks/ && match($0, /fallback [0-9]+/) { n += substr($0, RSTART + 9, RLENGTH - 9) }
+      END { print n + 0 }')
     tail -n +"$hub0" "$hub_out" | grep '\[hub\] rt' >"$run/rt.txt"
     rt_min=$(awk '{ print $4 }' "$run/rt.txt" | sort -n | head -1)
     if [[ -z $rt_min ]]; then valid=no; why="no hub rt line in the timeline window"
@@ -164,8 +190,8 @@ run_one() { # <mode> <run number>
 
   why=${why//,/;}   # one CSV field
   cp "$root/results/lab/cu.out" "$hub_out" "$(ue_log 1)" "$(ue_log 2)" "$run/" 2>/dev/null
-  echo "$(date -Is),$name,$mode,$k,$valid,\"${why}\",${rt_min:--},${h[1]:--},${h[2]:--},${d[1]:--},${d[2]:--},${e[1]:--},${e[2]:--},$sent,$conf,$result,$(basename "$run")" >>"$sum"
-  echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | $result"
+  echo "$(date -Is),$name,$mode,$k,$valid,\"${why}\",${rt_min:--},${h[1]:--},${h[2]:--},${d[1]:--},${d[2]:--},${lo[1]:--},${lo[2]:--},${gp[1]:--},${gp[2]:--},${e[1]:--},${e[2]:--},$sent,$conf,$fb,$nw,$result,$(basename "$run")" >>"$sum"
+  echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | ping loss ue1 ${lo[1]:--}% ue2 ${lo[2]:--}% | gap ue1 ${gp[1]:--} s ue2 ${gp[2]:--} s | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | CU fallbacks $fb | neighbours after ${nw} s | $result"
   stop_ctrl
   "$root/tools/lab-down.sh" >/dev/null 2>&1
 }
@@ -174,5 +200,5 @@ for m in $MODES; do
   for ((k = 1; k <= RUNS; k++)); do run_one "$m" "$k"; done
 done
 echo "== summary (results/scenario/summary.csv)"
-{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f3-16 | column -t -s,
+{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-22 | column -t -s,
 echo "== done"

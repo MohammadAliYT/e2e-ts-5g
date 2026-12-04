@@ -1,4 +1,8 @@
-# S1 (coverage): UE1 walks from DU1 to DU2. UE2 stays near DU2.
+# S1 (coverage): a UE walks away from its cell until it is out of coverage.
+# Part A: UE1 walks from DU1 to DU2. Part B: UE2 walks from DU2 to DU1 (the other direction).
+# Each part: the target gets stronger to the crossing point, then the old cell gets weaker in steps up to 30 dB.
+# The link of the old cell degrades at about 25 dB path loss (tools/lab-up.sh, HUB_NOISE -75), so without a
+# handover (mode none, B0) the UE should drop. With a handover it is on the new cell long before that.
 # Format: "init <hub command>" = start state (hub commands before the DUs start);
 #   "<time s> <hub command>" = hub command at this time after the timeline start;
 #   "<time s> end" = end of the timeline;
@@ -6,11 +10,10 @@
 #   <max handovers> handovers and no re-establishment. No expect line for a mode: result "-".
 init loss ue1 du2 10
 init loss ue2 du1 10
-# UE1 walks toward DU2: DU2 gets stronger, 5 s per step
+# Part A: UE1 walks toward DU2, 5 s per step
 0   loss ue1 du2 6
 5   loss ue1 du2 3
 10  loss ue1 du2 0
-# crossing point passed: DU1 gets weaker
 15  loss ue1 du1 1
 20  loss ue1 du1 2
 25  loss ue1 du1 3
@@ -19,10 +22,30 @@ init loss ue2 du1 10
 40  loss ue1 du1 6
 45  loss ue1 du1 8
 50  loss ue1 du1 10
-65  end
+55  loss ue1 du1 15
+60  loss ue1 du1 20
+65  loss ue1 du1 25
+70  loss ue1 du1 30
+# Part B: UE2 walks toward DU1 (UE1 stays near DU2)
+85  loss ue2 du1 6
+90  loss ue2 du1 3
+95  loss ue2 du1 0
+100 loss ue2 du2 1
+105 loss ue2 du2 2
+110 loss ue2 du2 3
+115 loss ue2 du2 4
+120 loss ue2 du2 5
+125 loss ue2 du2 6
+130 loss ue2 du2 8
+135 loss ue2 du2 10
+140 loss ue2 du2 15
+145 loss ue2 du2 20
+150 loss ue2 du2 25
+155 loss ue2 du2 30
+170 end
 expect decide ue1 du2 1
-expect decide ue2 du2 0
+expect decide ue2 du1 1
 expect set1   ue1 du2 1
-expect set1   ue2 du2 0
+expect set1   ue2 du1 1
 expect set5   ue1 du2 1
-expect set5   ue2 du2 0
+expect set5   ue2 du1 1
