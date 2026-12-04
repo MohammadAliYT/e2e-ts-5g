@@ -1,0 +1,37 @@
+# S4 (degradation): the uplink of DU1 gets worse (for example an interferer near the DU1 receiver),
+# the downlink stays the same. A3 compares DL RSRP only and does not see it.
+# UE1 is near DU1, DU2 is 5 dB weaker for UE1 (a usable target: below the degradation rule limit,
+# E2E_DEG_MAX_GAP_DB 6 dB, and below the CU fallback margin, A3_MARGIN 8 dB). UE2 stays near DU2.
+# Both UEs send 5 Mbit/s UL. The noise at the DU1 receiver rises 1 dB every 5 s from -60 to -40 dBFS.
+# S4 pre-measurement (tools/ul-noise-test.sh, 4 Dec, UE on DU1 at 5 Mbit/s UL): UL SNR 12.3 dB at -55 dBFS,
+# 8.4 dB at -50 (still 5 Mbit/s), link broken at -45 (MCS 0, BLER 0.86), UE lost at -40.
+# Without a move (set1, set5, none) UE1 should lose its link; the controller should move it to DU2 first.
+# Format: see s1.txt; "traffic <ue> <dl|ul> <rate> <seconds>" starts tools/traffic.sh.
+init loss ue1 du2 5
+init loss ue2 du1 10
+0   traffic ue1 ul 5M 135
+0   traffic ue2 ul 5M 135
+10  noise du1 -60
+15  noise du1 -59
+20  noise du1 -58
+25  noise du1 -57
+30  noise du1 -56
+35  noise du1 -55
+40  noise du1 -54
+45  noise du1 -53
+50  noise du1 -52
+55  noise du1 -51
+60  noise du1 -50
+65  noise du1 -49
+70  noise du1 -48
+75  noise du1 -47
+80  noise du1 -46
+85  noise du1 -45
+90  noise du1 -44
+95  noise du1 -43
+100 noise du1 -42
+105 noise du1 -41
+110 noise du1 -40
+130 end
+expect decide ue1 du2 1
+expect decide ue2 du2 0

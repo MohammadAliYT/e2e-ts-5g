@@ -11,9 +11,12 @@
 #             set1, set5 = 3GPP baselines (TR 36.839 sets): the CU hands over on the UE's A3 report
 #             none   = B0: no A3 report config, no handover
 #             The controller runs in every mode (it records KPM), but it hands over only in mode decide.
-#   RUNS      runs per mode (default 1)
+#   RUNS      valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY extra runs
+#             per mode (default 2).
 #   SETTLE_S  seconds from the neighbour check to the timeline start (default 10)
-# Scenario file: see tools/scenarios/s1.txt.
+# Scenario file: see tools/scenarios/s1.txt. A timeline line can also start traffic:
+#   "<time s> traffic <ue1|ue2> <dl|ul> <rate> <seconds>" runs tools/traffic.sh in the background
+#   (output in traffic.txt). Traffic still running at the end of the timeline is stopped.
 # Checks per run (the run is valid only if all checks pass):
 #   lab start (both UEs have an IP address), start state (UE1 on DU1, UE2 on DU2),
 #   both UEs report their neighbour cell within 20 s (not in mode none: no measurement config),
@@ -39,6 +42,8 @@ name=${1:?usage: tools/scenario.sh <scenario name, for example s1>}
 scen="$root/tools/scenarios/$name.txt"
 MODES=${MODES:-decide}
 RUNS=${RUNS:-1}
+MAX_RETRY=${MAX_RETRY:-2}
+last_valid=no   # set by run_one
 SETTLE_S=${SETTLE_S:-10}
 RT_MIN=0.98
 user=${SUDO_USER:-root}
@@ -98,7 +103,7 @@ first_line=$(($(nlines "$sum") + 1))
 
 run_one() { # <mode> <run number>
   local mode=$1 k=$2 a3=$1 run valid=yes why="" rt_min="" result="-" u0=() h=() d=() e=()
-  local hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=()
+  local hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=() tp=() parts hubc p tu td tr ts
   [[ $mode == decide ]] && a3=report
   run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"
@@ -111,10 +116,19 @@ run_one() { # <mode> <run number>
   echo "== $name, mode $mode, run $k: $run"
 
   "$root/tools/lab-down.sh" >/dev/null 2>&1
-  E2E_NEIGH_DIAG=1 A3_MODE=$a3 HUB_DUS=2 HUB_UES=2 HUB_INIT="$init" LAB_MODE=hub \
-    "$root/tools/lab-up.sh" >"$run/lab-up.log" 2>&1
+  lab_up "$a3" "$run/lab-up.log"
   if [[ $(grep -cE 'ok +UE[12] has IP' "$run/lab-up.log") != 2 ]]; then
-    valid=no; why="lab start failed"
+    # A stale UE context in the AMF can block a registration: 4 Dec, after a UE was lost, amf.log showed
+    # "Unknown transition [From: DeregistrationInitiated, Event: Gmm Message]" for UE2 and UE2 got no IP address.
+    # A new core has no old contexts: restart it (lab-down.sh all) and try once more.
+    echo "   lab start failed - restart the core and try again"
+    "$root/tools/lab-down.sh" all >/dev/null 2>&1
+    lab_up "$a3" "$run/lab-up-2.log"
+    why="core restarted at start"
+    [[ $(grep -cE 'ok +UE[12] has IP' "$run/lab-up-2.log") == 2 ]] || { valid=no; why="lab start failed (also after a core restart)"; }
+  fi
+  if [[ $valid == no ]]; then
+    :
   elif [[ $(serving 1) != du1 || $(serving 2) != du2 ]]; then
     valid=no; why="start state: ue1 on $(serving 1), ue2 on $(serving 2)"
   fi
@@ -152,12 +166,33 @@ run_one() { # <mode> <run number>
       [[ $dl =~ ^[0-9]+\.[0-9]+$ ]] || { valid=no; why="timeline timing failed (delay '$dl')"; break; }
       sleep "$dl"
       [[ $cmd == end ]] && break
-      hub "$(tr ';' '\n' <<<"$cmd")"   # all commands of this time in one connection (nc -q 1 waits 1 s)
+      # traffic lines start tools/traffic.sh; all hub commands of this time go in one connection (nc -q 1 waits 1 s)
+      hubc=""
+      IFS=';' read -r -a parts <<<"$cmd"
+      for p in "${parts[@]}"; do
+        if [[ $p == traffic\ * ]]; then
+          read -r _ tu td tr ts <<<"$p"
+          "$root/tools/traffic.sh" "$tu" "$td" "$tr" "$ts" >>"$run/traffic.txt" 2>&1 &
+          tp+=($!)
+        else
+          hubc+="$p"$'\n'
+        fi
+      done
+      [[ -n $hubc ]] && hub "$hubc"
       # planned time and real time since the timeline start: the log shows that the timing worked
       echo "  t=$t (at $(awk -v a="$t0" -v n="$(now)" 'BEGIN { printf "%.1f", n - a }') s) $cmd" | tee -a "$run/timeline.log"
     done < <(sed 's/#.*//' "$scen" | awk '$1 ~ /^[0-9.]+$/' | sort -s -n -k1,1 |
       awk '{ t = $1; $1 = ""; sub(/^ +/, "") } NR > 1 && t == p { c = c ";" $0; next } NR > 1 { print p, c } { p = t; c = $0 } END { if (NR) print p, c }')
 
+    # traffic still running (a UE without a link keeps its iperf3 waiting for ever): stop it, wait at most 10 s
+    if ((${#tp[@]})); then
+      pkill -INT -f "iperf3 -c [^ ]+ -p 520[1-4] " 2>/dev/null
+      for ((i = 0; i < 10; i++)); do
+        for p in "${tp[@]}"; do kill -0 "$p" 2>/dev/null && break; done || break
+        sleep 1
+      done
+      for p in "${tp[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+    fi
     for u in 1 2; do
       kill -INT "${pp[u]}" 2>/dev/null; wait "${pp[u]}" 2>/dev/null   # SIGINT: ping prints its summary
       read -r "lo[u]" "gp[u]" < <(ping_eval "$run/ping$u.txt")
@@ -194,10 +229,23 @@ run_one() { # <mode> <run number>
   echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | ping loss ue1 ${lo[1]:--}% ue2 ${lo[2]:--}% | gap ue1 ${gp[1]:--} s ue2 ${gp[2]:--} s | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | CU fallbacks $fb | neighbours after ${nw} s | $result"
   stop_ctrl
   "$root/tools/lab-down.sh" >/dev/null 2>&1
+  last_valid=$valid
 }
 
+# Lab start for one run: <A3_MODE> <log file>. Starts the core too if it does not run.
+lab_up() {
+  E2E_NEIGH_DIAG=1 A3_MODE=$1 HUB_DUS=2 HUB_UES=2 HUB_INIT="$init" LAB_MODE=hub "$root/tools/lab-up.sh" >"$2" 2>&1
+}
+
+# RUNS valid runs per mode; an invalid run is repeated (at most MAX_RETRY extra runs per mode)
 for m in $MODES; do
-  for ((k = 1; k <= RUNS; k++)); do run_one "$m" "$k"; done
+  nv=0; k=0
+  while ((nv < RUNS && k < RUNS + MAX_RETRY)); do
+    k=$((k + 1))
+    run_one "$m" "$k"
+    [[ $last_valid == yes ]] && nv=$((nv + 1))
+  done
+  ((nv < RUNS)) && echo "   mode $m: only $nv of $RUNS valid runs after $k runs"
 done
 echo "== summary (results/scenario/summary.csv)"
 { head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-22 | column -t -s,

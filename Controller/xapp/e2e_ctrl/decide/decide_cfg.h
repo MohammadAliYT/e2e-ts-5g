@@ -16,6 +16,10 @@ typedef struct {
   unsigned cov_reports;  /* condition true in this many new reports in a row */
   double hold_s;         /* no move until the UE is this long on its serving DU */
   double fail_block_s;   /* a target DU is blocked this long after a NOT confirmed handover */
+  double deg_ul_snr_db;  /* degradation: UL SNR median below this */
+  unsigned deg_windows;  /* degradation: condition true in this many windows in a row */
+  double deg_max_gap_db; /* degradation: target at most this much weaker than the serving cell (DL RSRP) */
+  double deg_block_s;    /* after a degradation move: no move back to the degraded DU for this long */
 } decide_cfg_t;
 
 /* Reads one variable: NULL or "" = not set */

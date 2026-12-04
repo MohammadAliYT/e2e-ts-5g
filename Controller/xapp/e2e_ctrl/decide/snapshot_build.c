@@ -65,6 +65,8 @@ void snapshot_build(ue_snap_t* s, ran_nodes_t const* ran, ue_view_t const* v, in
   s->dl_bler = med_or_nan(&v->dl_bler);
   s->dl_mbps = med_or_nan(&v->dl_mbps);
   s->ul_mbps = med_or_nan(&v->ul_mbps);
+  s->ul_mcs = med_or_nan(&v->ul_mcs);
+  s->ul_snr_db = med_or_nan(&v->ul_snr);
 
   s->n_du = ran->n_du;
   for (size_t di = 0; di < ran->n_du; di++) {

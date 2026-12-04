@@ -56,10 +56,16 @@ static void test_cfg_defaults(void)
   CHECK(c.cov_reports == 2);
   CHECK(c.hold_s == 10.0);
   CHECK(c.fail_block_s == 30.0);
+  CHECK(c.deg_ul_snr_db == 10.0);
+  CHECK(c.deg_windows == 2);
+  CHECK(c.deg_max_gap_db == 6.0);
+  CHECK(c.deg_block_s == 300.0);
 
-  char line[200];
+  char line[300];
   decide_cfg_print(&c, line, sizeof(line));
-  CHECK(strcmp(line, "cov_margin_db=3 cov_max_age_s=2 cov_reports=2 hold_s=10 fail_block_s=30") == 0);
+  CHECK(strcmp(line, "cov_margin_db=3 cov_max_age_s=2 cov_reports=2 hold_s=10 fail_block_s=30 deg_ul_snr_db=10 "
+                     "deg_windows=2 deg_max_gap_db=6 deg_block_s=300")
+        == 0);
 }
 
 static void test_cfg_env(void)
@@ -80,7 +86,9 @@ static void test_cfg_invalid(void)
   char const* bad[][2] = {
       {COV_MARGIN_DB_ENV, "abc"}, {COV_MARGIN_DB_ENV, "3dB"}, {COV_MARGIN_DB_ENV, "-1"},
       {COV_MAX_AGE_S_ENV, "0"},   {COV_REPORTS_ENV, "0"},     {COV_REPORTS_ENV, "2.5"},
-      {HOLD_S_ENV, "nan"},        {FAIL_BLOCK_S_ENV, "1e9"},
+      {HOLD_S_ENV, "nan"},        {FAIL_BLOCK_S_ENV, "1e9"},  {DEG_UL_SNR_DB_ENV, "x"},
+      {DEG_WINDOWS_ENV, "0"},     {DEG_WINDOWS_ENV, "1.5"},   {DEG_MAX_GAP_DB_ENV, "-1"},
+      {DEG_BLOCK_S_ENV, "700"},
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
     decide_cfg_t c;
@@ -112,6 +120,7 @@ static ue_snap_t snap_strong_neighbour(void)
   s.nb_known = true;
   s.n_reports = 100;
   s.dl_mcs = s.dl_bler = s.dl_mbps = s.ul_mbps = NAN;
+  s.ul_mcs = s.ul_snr_db = NAN; /* no UL data: the degradation rule stays out */
   s.n_du = 2;
   return s;
 }
@@ -280,6 +289,200 @@ static void test_coverage_one_report(void)
   CHECK(decide(&c, &s, &m).action == DEC_MOVE);
 }
 
+/* ---- degradation rule (S4) ---- */
+
+/* UE on DU1 for a long time, UL SNR 8 dB (below 10), DU2 5 dB weaker in a fresh report */
+static ue_snap_t snap_degraded(void)
+{
+  ue_snap_t s = snap_strong_neighbour();
+  s.nb_rsrp_dbm = -95;
+  s.ul_snr_db = 8.0;
+  s.ul_mcs = 8.0;
+  return s;
+}
+
+static decision_t decide_any(decide_cfg_t const* c, ue_snap_t const* s, policy_mem_t* m)
+{
+  decision_t const d = policy_decide(c, s, m);
+  CHECK(strchr(d.reason, ',') == NULL); /* CSV field */
+  return d;
+}
+
+/* UL SNR low in 2 windows in a row, DU2 5 dB weaker: MOVE to DU2 in the 2nd window, cause degradation */
+static void test_deg_move(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_degraded();
+
+  decision_t d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_STAY);
+  CHECK(strcmp(d.rule, "degradation") == 0); /* the log shows the count */
+  CHECK(strstr(d.reason, "1 of 2") != NULL);
+  next_window(&s, true, -95);
+  d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_MOVE);
+  CHECK(d.target_di == 1);
+  CHECK(d.cause == CAUSE_DEGRADATION);
+  CHECK(strcmp(d.rule, "degradation") == 0);
+}
+
+/* UL SNR at or above the threshold: never a move (the measured "fine" range, 12.3 dB at -55 dBFS) */
+static void test_deg_ul_fine(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_degraded();
+  s.ul_snr_db = 12.3;
+  for (int i = 0; i < 20; i++) {
+    decision_t const d = decide_any(&c, &s, &m);
+    CHECK(d.action == DEC_STAY);
+    CHECK(strcmp(d.rule, "coverage") == 0); /* the degradation rule stays out of the log */
+    next_window(&s, true, -95);
+  }
+  s.ul_snr_db = 10.0; /* "below" is strict */
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -95);
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+}
+
+/* One good window between two bad ones starts the count again */
+static void test_deg_interrupted(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_degraded();
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY); /* 1 of 2 */
+  next_window(&s, true, -95);
+  s.ul_snr_db = 15.0;
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY); /* reset */
+  next_window(&s, true, -95);
+  s.ul_snr_db = 8.0;
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY); /* 1 of 2 */
+  next_window(&s, true, -95);
+  CHECK(decide_any(&c, &s, &m).action == DEC_MOVE);
+}
+
+/* Target check: no move to a DU that is too weak (DL), without a neighbour, or with an old report */
+static void test_deg_target(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+
+  /* DU2 7 dB weaker > limit 6 dB: stay; 6 dB: move */
+  policy_mem_init(&m);
+  ue_snap_t s = snap_degraded();
+  s.nb_rsrp_dbm = -97;
+  for (int i = 0; i < 5; i++) {
+    decision_t const d = decide_any(&c, &s, &m);
+    CHECK(d.action == DEC_STAY);
+    if (i >= 1)
+      CHECK(strstr(d.reason, "limit") != NULL);
+    next_window(&s, true, -97);
+  }
+  policy_mem_init(&m);
+  s = snap_degraded();
+  s.nb_rsrp_dbm = -96;
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -96);
+  CHECK(decide_any(&c, &s, &m).action == DEC_MOVE);
+
+  /* no neighbour in the report */
+  policy_mem_init(&m);
+  s = snap_degraded();
+  s.has_nb = false;
+  s.nb_di = -1;
+  for (int i = 0; i < 4; i++) {
+    CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+    s.now_us += 1000000LL;
+    s.nb_t_us = s.srv_t_us = s.now_us - 300000;
+  }
+
+  /* last report older than cov_max_age_s (2 s) */
+  policy_mem_init(&m);
+  s = snap_degraded();
+  s.nb_t_us = s.srv_t_us = s.now_us - 3000000;
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+  s.now_us += 1000000LL;
+  decision_t const d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_STAY);
+  CHECK(strstr(d.reason, "too old") != NULL);
+}
+
+/* Coverage first: neighbour 10 dB stronger and UL SNR low -> the move has cause coverage */
+static void test_deg_coverage_first(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_strong_neighbour(); /* DU2 -80 dBm, 10 dB stronger */
+  s.ul_snr_db = 5.0;
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -80);
+  decision_t const d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_MOVE);
+  CHECK(d.cause == CAUSE_COVERAGE);
+}
+
+/* After a degradation move DU1 -> DU2: DU1 is 5 dB stronger, but the coverage rule must not move the UE back
+ * for deg_block_s (300 s). Bad UL on DU2 too: no move back to DU1 either. After 300 s: coverage moves back. */
+static void test_deg_block(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_degraded();
+  CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+  next_window(&s, true, -95);
+  CHECK(decide_any(&c, &s, &m).action == DEC_MOVE);
+  int64_t const t_move = s.now_us;
+
+  /* the handover is done: on DU2, DU1 is the neighbour, 5 dB stronger; no UL data on DU2 yet */
+  s.serving_di = 1;
+  s.s_on_du = 0;
+  s.nb_di = 0;
+  s.ul_snr_db = s.ul_mcs = NAN;
+  for (int i = 0; i < 50; i++) {
+    next_window(&s, true, -85); /* serving -90, DU1 -85: +5 dB */
+    s.s_on_du++;
+    decision_t const d = decide_any(&c, &s, &m);
+    CHECK(d.action == DEC_STAY);
+    if (i >= 2)
+      CHECK(strstr(d.reason, "degraded") != NULL);
+  }
+  /* bad UL on DU2 as well: the degradation rule must not send the UE back to the blocked DU1 */
+  s.ul_snr_db = 7.0;
+  for (int i = 0; i < 3; i++) {
+    next_window(&s, true, -85);
+    CHECK(decide_any(&c, &s, &m).action == DEC_STAY);
+  }
+  s.ul_snr_db = NAN;
+  /* block over (300 s after the move): the coverage rule moves the UE back */
+  while (s.now_us < t_move + 300 * 1000000LL) {
+    next_window(&s, true, -85);
+    CHECK(decide_any(&c, &s, &m).action == DEC_STAY || s.now_us >= t_move + 300 * 1000000LL);
+  }
+  decision_t const d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_MOVE);
+  CHECK(d.cause == CAUSE_COVERAGE);
+  CHECK(d.target_di == 0);
+}
+
 static void test_stability(void)
 {
   decide_cfg_t c;
@@ -331,6 +534,12 @@ int main(void)
   test_coverage_old_report();
   test_coverage_no_data();
   test_coverage_one_report();
+  test_deg_move();
+  test_deg_ul_fine();
+  test_deg_interrupted();
+  test_deg_target();
+  test_deg_coverage_first();
+  test_deg_block();
   test_stability();
   printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;

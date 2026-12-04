@@ -4,7 +4,7 @@ The E2E (end-to-end) traffic steering controller of the thesis. It runs as an **
 on FlexRIC's near-RT RIC (RAN Intelligent Controller) and will later also talk to the
 free5GC core.
 
-Current state: **phase 4 "Decide", rule 1 (coverage)** (on top of phase 3 "Act on command", phase 2 "State" and
+Current state: **phase 4 "Decide", rule 1 (coverage) and rule 2 (degradation)** (on top of phase 3 "Act on command", phase 2 "State" and
 phase 1b "RRC measurements"): it reads MAC (Medium Access Control),
 RLC (Radio Link Control) and KPM (Key Performance Measurement) reports from both DUs
 (Distributed Units) and KPM from the CU (Central Unit). Every second it writes one CSV
@@ -15,8 +15,8 @@ It also reads a copy of every UE MeasurementReport from the CU (RC REPORT style 
 and neighbour RSRP per CU UE ID.
 On a manual command (FIFO, see "Commands") it sends an RC (RAN Control) handover to the
 CU with an explicit target cell, and confirms it from the UE view. With `E2E_DECIDE=1` a
-policy decides per UE every second and writes a decision log (see "Decide"); the policy has one
-rule so far: coverage (S1, S2).
+policy decides per UE every second and writes a decision log (see "Decide"); the policy has two
+rules so far: coverage (S1, S2) and degradation (S4).
 
 **Never subscribe GTP (148) or PDCP (144) on the CU**: GTP crashed the CU on 19 Nov
 (`read_gtp_sm` asserts one QoS flow per PDU session; the lab has 2 DRBs).
@@ -202,6 +202,22 @@ margin, a report that is too old, or a change of the serving DU starts the count
 stability check can still block the MOVE (`blocked_by` in the decision log): handover pending,
 hold after a serving-DU change, or target blocked after a NOT confirmed handover.
 
+Rule 2, degradation (S4): the UL of the serving DU is bad while its DL is fine (for example an
+interferer near the DU receiver; A3 does not see it, because A3 compares DL RSRP only). MOVE when
+the UE's UL SNR median (PUSCH SNR, only windows with traffic, cleared after a serving-DU change) is
+below `E2E_DEG_UL_SNR_DB` in `E2E_DEG_WINDOWS` windows in a row, and the neighbour DU from a report
+younger than `E2E_COV_MAX_AGE_S` is at most `E2E_DEG_MAX_GAP_DB` weaker (DL RSRP). The rule uses
+the UL SNR, not the UL BLER: link adaptation keeps the UL BLER at about 0.1 until the link breaks.
+Start values from the S4 pre-measurement (`tools/ul-noise-test.sh`, 4 Dec): UL SNR 8.4 dB still
+carried 5 Mbit/s; 5 dB more noise at the DU receiver broke the link. After a degradation move the
+degraded DU is blocked as a target for `E2E_DEG_BLOCK_S`, also for the coverage rule. Without the
+block the coverage rule moves the UE back at once: the degraded DU is still the stronger cell.
+Keep `E2E_DEG_MAX_GAP_DB` below the CU fallback margin (`A3_MARGIN`, 8 dB), else the CU moves the
+UE back by itself.
+
+Order: coverage first (losing the cell is the worst case), then degradation. The degradation rule
+runs only if the coverage rule does not move the UE.
+
 Switch: `E2E_DECIDE=1` (put it after `env` in the run command). Without it the controller does
 the same as in phase 3 and writes no decision log.
 
@@ -222,6 +238,10 @@ is not valid stops the controller at start):
 | `E2E_COV_REPORTS` | 2 | coverage: condition true in this many new reports in a row (new = `nb_t_us` changed) |
 | `E2E_HOLD_S` | 10 | no move until the UE is this long on its serving DU (after any serving-DU change) |
 | `E2E_FAIL_BLOCK_S` | 30 | a target DU is blocked this long after a NOT confirmed handover of the UE |
+| `E2E_DEG_UL_SNR_DB` | 10 | degradation: UL SNR median below this (dB) |
+| `E2E_DEG_WINDOWS` | 2 | degradation: condition true in this many windows in a row |
+| `E2E_DEG_MAX_GAP_DB` | 6 | degradation: target at most this much weaker than the serving cell (DL RSRP, dB) |
+| `E2E_DEG_BLOCK_S` | 300 | after a degradation move: no move back to the degraded DU for this long (s); long, because the controller cannot see when the UL of that DU is good again |
 
 Report rate: the CU configures one periodical report per measurement object (2 in the lab), every
 1024 ms; both arrive in the same window. Measured on 3 Dec: 1.90–2.00 reports/s per UE. The 1 s
@@ -235,7 +255,7 @@ with `pandas.read_csv(path, comment="#")`.
 |---|---|
 | `t_unix`, `t_rel_s`, `cu_ue_id`, `du`, `s_on_du`, `active` | window, UE, serving DU, windows on it, activity |
 | `srv_rsrp_dbm`, `srv_age_ms`, `nb_du`, `nb_rsrp_dbm`, `nb_age_ms`, `n_reports` | latest report: serving RSRP, strongest neighbour that is a known DU, ages, reports since start |
-| `dl_mcs_med`, `dl_bler_med`, `dl_mbps_med`, `ul_mbps_med` | UE medians (state CSV) |
+| `dl_mcs_med`, `dl_bler_med`, `dl_mbps_med`, `ul_mbps_med`, `ul_mcs_med`, `ul_snr_med` | UE medians (state CSV; UL SNR = PUSCH SNR) |
 | `srv_prb_dl_med` … `nb_prb_ul_med` | PRB use medians of the serving and the neighbour cell |
 | `ho_pending` | a handover request of the UE waits for its confirmation |
 | `policy`, `target_du`, `cause`, `rule`, `reason` | what the policy said |

@@ -100,6 +100,21 @@ enum { MAX_NB = 4 };
 #define HOLD_S_DEFAULT 10.0
 #define FAIL_BLOCK_S_ENV "E2E_FAIL_BLOCK_S"   /* a target DU is blocked this long after a NOT confirmed handover (s) */
 #define FAIL_BLOCK_S_DEFAULT 30.0
+/* Degradation rule (S4). Start values from the S4 pre-measurement (tools/ul-noise-test.sh, 4 Dec): UL SNR
+ * 8.4 dB still carried 5 Mbit/s, 5 dB more noise at the DU receiver broke the link. */
+#define DEG_UL_SNR_DB_ENV "E2E_DEG_UL_SNR_DB"   /* degradation: UL SNR median below this (dB) */
+#define DEG_UL_SNR_DB_DEFAULT 10.0
+#define DEG_WINDOWS_ENV "E2E_DEG_WINDOWS"       /* degradation: condition true in this many windows in a row */
+#define DEG_WINDOWS_DEFAULT 2
+/* degradation: the target may be at most this much weaker (DL RSRP, dB). Keep it below the CU fallback
+ * margin (A3_MARGIN, 8 dB, oai-cu-a3-report-only.patch), else the CU moves the UE back at once. */
+#define DEG_MAX_GAP_DB_ENV "E2E_DEG_MAX_GAP_DB"
+#define DEG_MAX_GAP_DB_DEFAULT 6.0
+/* degradation: after a degradation move, no move back to that DU for this long (s). Long, because the
+ * controller cannot see when the UL of the left DU is good again (no UE of ours on it); a coverage
+ * emergency is still handled by the CU fallback. */
+#define DEG_BLOCK_S_ENV "E2E_DEG_BLOCK_S"
+#define DEG_BLOCK_S_DEFAULT 300.0
 /* MeasurementReport rate per UE, measured on 3 Dec (written into the decision log header).
  * The CU configures one periodical measId per measObject (MESSAGES/asn1_msg.c:1254), report interval
  * 1024 ms (rrc_gNB.c:753): 2 reports per period that arrive in the same 1 s window. The 1 s tick sees at most

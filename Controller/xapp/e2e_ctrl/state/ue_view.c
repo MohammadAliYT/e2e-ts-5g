@@ -49,6 +49,7 @@ static ue_view_win_t window_of(size_t di, ue_t const* u)
     w.ul_mcs = u->w_ul_mcs / n;
     w.dl_bler = u->w_dl_bler / n;
     w.ul_bler = u->w_ul_bler / n;
+    w.ul_snr = u->w_pusch_snr / n;
   }
   w.has_kpm = u->w_n_kpm > 0;
   w.kpm_dl_kbps = u->w_kpm_dl_thp;
@@ -82,6 +83,7 @@ static void clear_radio(ue_view_t* v)
   med_clear(&v->ul_mcs);
   med_clear(&v->dl_bler);
   med_clear(&v->ul_bler);
+  med_clear(&v->ul_snr);
 }
 
 /* Serving DU and RNTI from this window's DU entry */
@@ -138,6 +140,7 @@ static void update_medians(ue_view_t* v, ue_view_win_t const* w, bool traffic)
     med_push(&v->ul_mcs, w->ul_mcs);
     med_push(&v->dl_bler, w->dl_bler);
     med_push(&v->ul_bler, w->ul_bler);
+    med_push(&v->ul_snr, w->ul_snr);
   }
 }
 

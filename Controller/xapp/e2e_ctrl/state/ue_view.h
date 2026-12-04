@@ -34,6 +34,7 @@ typedef struct {
   double dl_mbps, ul_mbps;
   bool has_mac;
   double dl_mcs, ul_mcs, dl_bler, ul_bler; /* means of the window */
+  double ul_snr;                           /* PUSCH SNR, mean of the window (dB) */
   bool has_kpm;
   double kpm_dl_kbps;
 } ue_view_win_t;
@@ -56,7 +57,7 @@ typedef struct {
   /* medians: UE traffic (kept after a handover) */
   med_t dl_mbps, ul_mbps, kpm_dl_kbps;
   /* medians: radio on the serving DU (only windows with traffic, cleared after a handover) */
-  med_t dl_mcs, ul_mcs, dl_bler, ul_bler;
+  med_t dl_mcs, ul_mcs, dl_bler, ul_bler, ul_snr;
 
   /* this window */
   bool updated;     /* true after ue_view_end_window() if a DU entry reported */

@@ -41,6 +41,7 @@ typedef struct {
 
   /* medians of the last MED_WINDOWS windows (state/ue_view.h) */
   double dl_mcs, dl_bler, dl_mbps, ul_mbps;
+  double ul_mcs, ul_snr_db; /* UL radio on the serving DU (PUSCH SNR); NAN without UL traffic data */
 
   size_t n_du;
   cell_snap_t cell[MAX_DU];

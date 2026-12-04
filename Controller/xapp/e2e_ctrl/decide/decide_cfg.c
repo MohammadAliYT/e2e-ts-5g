@@ -41,19 +41,32 @@ bool decide_cfg_load(decide_cfg_t* c, decide_env_fn get, char* err, size_t err_l
   c->cov_reports = COV_REPORTS_DEFAULT;
   c->hold_s = HOLD_S_DEFAULT;
   c->fail_block_s = FAIL_BLOCK_S_DEFAULT;
+  c->deg_ul_snr_db = DEG_UL_SNR_DB_DEFAULT;
+  c->deg_windows = DEG_WINDOWS_DEFAULT;
+  c->deg_max_gap_db = DEG_MAX_GAP_DB_DEFAULT;
+  c->deg_block_s = DEG_BLOCK_S_DEFAULT;
 
   double reports = c->cov_reports;
+  double windows = c->deg_windows;
   bool const ok = read_num(get, COV_MARGIN_DB_ENV, 0, 30, false, &c->cov_margin_db, err, err_len)
                   && read_num(get, COV_MAX_AGE_S_ENV, 0.1, 10, false, &c->cov_max_age_s, err, err_len)
                   && read_num(get, COV_REPORTS_ENV, 1, 10, true, &reports, err, err_len)
                   && read_num(get, HOLD_S_ENV, 0, 300, false, &c->hold_s, err, err_len)
-                  && read_num(get, FAIL_BLOCK_S_ENV, 0, 600, false, &c->fail_block_s, err, err_len);
+                  && read_num(get, FAIL_BLOCK_S_ENV, 0, 600, false, &c->fail_block_s, err, err_len)
+                  && read_num(get, DEG_UL_SNR_DB_ENV, -10, 40, false, &c->deg_ul_snr_db, err, err_len)
+                  && read_num(get, DEG_WINDOWS_ENV, 1, 10, true, &windows, err, err_len)
+                  && read_num(get, DEG_MAX_GAP_DB_ENV, 0, 30, false, &c->deg_max_gap_db, err, err_len)
+                  && read_num(get, DEG_BLOCK_S_ENV, 0, 600, false, &c->deg_block_s, err, err_len);
   c->cov_reports = (unsigned)reports;
+  c->deg_windows = (unsigned)windows;
   return ok;
 }
 
 void decide_cfg_print(decide_cfg_t const* c, char* out, size_t len)
 {
-  snprintf(out, len, "cov_margin_db=%g cov_max_age_s=%g cov_reports=%u hold_s=%g fail_block_s=%g", c->cov_margin_db,
-           c->cov_max_age_s, c->cov_reports, c->hold_s, c->fail_block_s);
+  snprintf(out, len,
+           "cov_margin_db=%g cov_max_age_s=%g cov_reports=%u hold_s=%g fail_block_s=%g deg_ul_snr_db=%g deg_windows=%u "
+           "deg_max_gap_db=%g deg_block_s=%g",
+           c->cov_margin_db, c->cov_max_age_s, c->cov_reports, c->hold_s, c->fail_block_s, c->deg_ul_snr_db,
+           c->deg_windows, c->deg_max_gap_db, c->deg_block_s);
 }

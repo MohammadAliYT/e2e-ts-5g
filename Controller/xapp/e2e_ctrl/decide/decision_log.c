@@ -15,7 +15,7 @@ static FILE* g_f;
 static const char COLUMNS[] =
     "t_unix,t_rel_s,cu_ue_id,du,s_on_du,active,"
     "srv_rsrp_dbm,srv_age_ms,nb_du,nb_rsrp_dbm,nb_age_ms,n_reports,"
-    "dl_mcs_med,dl_bler_med,dl_mbps_med,ul_mbps_med,"
+    "dl_mcs_med,dl_bler_med,dl_mbps_med,ul_mbps_med,ul_mcs_med,ul_snr_med,"
     "srv_prb_dl_med,srv_prb_ul_med,nb_prb_dl_med,nb_prb_ul_med,"
     "ho_pending,policy,target_du,cause,rule,reason,blocked_by,action,sent,ho_state\n";
 
@@ -89,6 +89,8 @@ void decision_log_write(int64_t t_s, int64_t t_rel, decision_row_t const* r)
   num(f, s->dl_bler, 4);
   num(f, s->dl_mbps, 3);
   num(f, s->ul_mbps, 3);
+  num(f, s->ul_mcs, 1);
+  num(f, s->ul_snr_db, 1);
   num(f, s->cell[s->serving_di].prb_dl, 0);
   num(f, s->cell[s->serving_di].prb_ul, 0);
   num(f, s->has_nb ? s->cell[s->nb_di].prb_dl : NAN, 0);

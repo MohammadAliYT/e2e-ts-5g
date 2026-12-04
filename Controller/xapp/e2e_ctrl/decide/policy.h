@@ -4,7 +4,14 @@
  * Each UE has its own policy_mem_t, which the caller keeps between windows.
  * Now: rules. Rule 1 = coverage (S1, S2): move to the neighbour DU when the neighbour is at least
  * cov_margin_db stronger than the serving cell in cov_reports new measurement reports in a row, each
- * younger than cov_max_age_s. The stability check (decide/stability.h) can still block the move.
+ * younger than cov_max_age_s.
+ * Rule 2 = degradation (S4): move when the UL SNR median of the UE on its serving DU is below deg_ul_snr_db
+ * in deg_windows windows in a row and the neighbour DU is at most deg_max_gap_db weaker (DL RSRP, from a
+ * report younger than cov_max_age_s). After this move the degraded DU is blocked as a target for
+ * deg_block_s, also for the coverage rule: without the block the coverage rule moves the UE back at once,
+ * because the degraded DU is still the stronger cell (its DL is fine).
+ * Order: coverage first (losing the cell is the worst case), then degradation.
+ * The stability check (decide/stability.h) can still block the move.
  * Later a score-based policy can replace the rules behind the same interface (D12).
  */
 #ifndef E2E_CTRL_POLICY_H
@@ -16,7 +23,7 @@
 #include "decide/snapshot.h"
 
 typedef enum { DEC_STAY = 0, DEC_MOVE } dec_action_e;
-typedef enum { CAUSE_NONE = 0, CAUSE_COVERAGE } dec_cause_e;
+typedef enum { CAUSE_NONE = 0, CAUSE_COVERAGE, CAUSE_DEGRADATION } dec_cause_e;
 
 typedef struct {
   dec_action_e action;
@@ -33,6 +40,12 @@ typedef struct {
   unsigned n_in_row;    /* new reports in a row with the condition true */
   int cand_di;          /* the target DU of that count, -1 = none */
   int last_serving_di;  /* serving DU in the last window: a change starts a new count */
+  /* degradation rule (S4): windows in a row with the condition true, on deg_serving_di */
+  unsigned deg_n;
+  int deg_serving_di;
+  /* the DU left by the last degradation move, blocked as a target until deg_block_until_us (-1 = none) */
+  int deg_block_di;
+  int64_t deg_block_until_us;
 } policy_mem_t;
 
 void policy_mem_init(policy_mem_t* m);
