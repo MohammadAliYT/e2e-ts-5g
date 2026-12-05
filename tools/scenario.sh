@@ -107,6 +107,15 @@ ping_eval() { # <ping -D output> <ping start, s> <ping stop, s>: "<loss %> <long
 stop_ctrl() {
   [[ -n $ctrl_pid ]] || return 0
   kill -TERM "$ctrl_pid" 2>/dev/null   # e2e_ctrl stops on one SIGTERM (Controller/xapp/e2e_ctrl/main.c)
+  # ... except when it never reached the RIC: then main.c loops on try_stop_xapp_api() and the FlexRIC signal
+  # handler only unblocks xapp_wait_end_api() (e42_xapp_api.c). 5 Dec: the RIC stopped at the start, the
+  # controller hung, the runner waited for ever. So: SIGKILL after 10 s.
+  local i
+  for ((i = 0; i < 10; i++)); do kill -0 "$ctrl_pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$ctrl_pid" 2>/dev/null; then
+    echo "   controller did not stop 10 s after SIGTERM: SIGKILL"
+    kill -KILL "$ctrl_pid" 2>/dev/null
+  fi
   wait "$ctrl_pid" 2>/dev/null
   ctrl_pid=""; }
 cleanup() {
@@ -148,8 +157,15 @@ run_one() { # <mode> <run number>
     why="core restarted at start"
     [[ $(grep -cE 'ok +UE[12] has IP' "$run/lab-up-2.log") == 2 ]] || { valid=no; why="lab start failed (also after a core restart)"; }
   fi
+  local e2n
+  e2n=$(cat "$run"/lab-up*.log 2>/dev/null | grep -aoE 'E2 setups at RIC: [0-9]+' | tail -1 | grep -oE '[0-9]+$')
   if [[ $valid == no ]]; then
     :
+  elif [[ ${e2n:-0} != 3 ]]; then
+    # CU, DU1 and DU2 must be at the RIC, else the controller sees nothing. 5 Dec 12:44: only 1 E2 setup, the
+    # RIC log (results/lab/ric.out) ended during it (cause not known). Copy the RIC log for the analysis.
+    valid=no; why="E2 setups at RIC: ${e2n:-none} (want 3)"
+    cp "$root/results/lab/ric.out" "$run/" 2>/dev/null
   elif [[ $(serving 1) != du1 || $(serving 2) != du2 ]]; then
     valid=no; why="start state: ue1 on $(serving 1), ue2 on $(serving 2)"
   fi
