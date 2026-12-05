@@ -9,7 +9,8 @@
 # Needs: lab up in hub mode with UE1 on DU1 and UE2 on DU2, A3_MODE=ctrl (no automatic handover):
 #   HUB_DUS=2 HUB_UES=2 HUB_INIT='loss ue1 du2 10;loss ue2 du1 10' LAB_MODE=hub tools/lab-up.sh
 # Settings (environment variables): GAPS (default "0 3 6 10"), RATES (default "20M 40M"),
-#   STEP_S (default 30), PAUSE_S (default 5)
+#   STEP_S (default 30), PAUSE_S (default 5), DIR (dl or ul, default dl: the traffic direction; ul = the
+#   UL version of W8, load scenario choice C of 4 Dec: the UL cell can be filled at real time, the DL cell cannot)
 # Usage (runs in the background, survives an SSH drop):
 #   sudo -v && (sudo setsid nohup tools/load-pretest.sh > /tmp/load-run.log 2>&1 < /dev/null &)
 # Result: results/load/run-<time>/ (link: results/load/latest): run.log, points.csv, ctrl.csv, ctrl.log,
@@ -23,6 +24,8 @@ GAPS=${GAPS:-0 3 6 10}
 RATES=${RATES:-20M 40M}
 STEP_S=${STEP_S:-30}
 PAUSE_S=${PAUSE_S:-5}
+DIR=${DIR:-dl}
+[[ $DIR == dl || $DIR == ul ]] || { echo "DIR must be dl or ul"; exit 1; }
 user=${SUDO_USER:-root}
 ctrl_pid=""
 
@@ -33,7 +36,7 @@ pgrep -x e2e_ctrl >/dev/null && { echo "e2e_ctrl runs already - stop it first (o
 run="$root/results/load/run-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$run" && ln -sfn "$run" "$root/results/load/latest"
 exec > >(tee "$run/run.log") 2>&1
-printf '%s\n' "GAPS=$GAPS" "RATES=$RATES" "STEP_S=$STEP_S" "PAUSE_S=$PAUSE_S" >"$run/settings.txt"
+printf '%s\n' "GAPS=$GAPS" "RATES=$RATES" "STEP_S=$STEP_S" "PAUSE_S=$PAUSE_S" "DIR=$DIR" >"$run/settings.txt"
 hub_line0=$(wc -l <"$root/results/lab/hub.out" 2>/dev/null || echo 0)
 
 hub()     { echo "$*" | ip netns exec "$RAN_NS" nc -q 1 127.0.0.1 4099 >/dev/null; }
@@ -65,14 +68,18 @@ point() {
   r1=$(reest 1); r2=$(reest 2)
   s1=$(serving 1); s2=$(serving 2)
   t0=$(date +%s)
-  "$root/tools/traffic.sh" ue1 dl "$rate" "$STEP_S" >"$run/traffic-$cfg-$gap-$rate-ue1.txt" 2>&1 &
+  "$root/tools/traffic.sh" ue1 "$DIR" "$rate" "$STEP_S" >"$run/traffic-$cfg-$gap-$rate-ue1.txt" 2>&1 &
   p1=$!
-  "$root/tools/traffic.sh" ue2 dl "$rate" "$STEP_S" >"$run/traffic-$cfg-$gap-$rate-ue2.txt" 2>&1 &
+  "$root/tools/traffic.sh" ue2 "$DIR" "$rate" "$STEP_S" >"$run/traffic-$cfg-$gap-$rate-ue2.txt" 2>&1 &
   p2=$!
   wait "$p1" "$p2"   # only the two traffic runs (a plain wait would also wait for the controller)
   t1=$(date +%s)
   echo "$cfg,$gap,$rate,$t0,$t1,$s1,$s2,$(serving 1),$(serving 2),$(($(reest 1) - r1)),$(($(reest 2) - r2))" >>"$run/points.csv"
   echo "  $cfg gap $gap dB rate $rate: ue1 $s1 -> $(serving 1), ue2 $s2 -> $(serving 2)"
+  # UE1 stays on DU1 in both configs. If it lost its link, all later points measure a broken lab
+  # (4 Dec, DIR=ul: UE1 lost at A gap 0 8M and never came back; 15 points wasted). Stop the run; the result
+  # "UE1 lost" stays in points.csv and in the summary.
+  [[ $(serving 1) == du1 ]] || { echo "UE1 lost its link (serving: $(serving 1)) at $cfg gap $gap dB rate $rate - run stopped"; exit 2; }
   sleep "$PAUSE_S"
 }
 

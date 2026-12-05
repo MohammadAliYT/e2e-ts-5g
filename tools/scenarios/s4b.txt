@@ -1,0 +1,36 @@
+# S4b (degradation, other cell): the uplink of DU2 gets worse, the downlink stays the same. Mirror of s4.txt.
+# UE2 is near DU2, DU1 is 5 dB weaker for UE2 (a usable target, below E2E_DEG_MAX_GAP_DB 6 dB and below
+# the CU fallback margin A3_MARGIN 8 dB). UE1 stays near DU1. Both UEs send 5 Mbit/s UL.
+# The noise at the DU2 receiver rises 1 dB every 5 s from -60 to -40 dBFS. DU2 has its own MAC settings
+# (UL and DL allocation from the top of the band, hoppingId 41), so its UL cliff can be at another level
+# than DU1's (measured for DU1 only: tools/ul-noise-test.sh, 4 Dec).
+# Without a move (set1, set5, none) UE2 should lose its link; the controller should move it to DU1 first.
+# Format: see s1.txt; "traffic <ue> <dl|ul> <rate> <seconds>" starts tools/traffic.sh.
+init loss ue1 du2 10
+init loss ue2 du1 5
+0   traffic ue1 ul 5M 135
+0   traffic ue2 ul 5M 135
+10  noise du2 -60
+15  noise du2 -59
+20  noise du2 -58
+25  noise du2 -57
+30  noise du2 -56
+35  noise du2 -55
+40  noise du2 -54
+45  noise du2 -53
+50  noise du2 -52
+55  noise du2 -51
+60  noise du2 -50
+65  noise du2 -49
+70  noise du2 -48
+75  noise du2 -47
+80  noise du2 -46
+85  noise du2 -45
+90  noise du2 -44
+95  noise du2 -43
+100 noise du2 -42
+105 noise du2 -41
+110 noise du2 -40
+130 end
+expect decide ue2 du1 1
+expect decide ue1 du1 0

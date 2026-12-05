@@ -26,6 +26,11 @@
 #   the "fallback <n>" counts of the 10 s summary lines). In mode decide it must be 0: the controller decides.
 # Counts per UE in the timeline window, from the UE log (OAI w46 openair2/RRC/NR_UE/rrc_UE.c):
 #   handovers = "Processing reconfigurationWithSync", drops = "Initiating RRC re-establishment".
+# Ping-pongs per UE: a handover followed by the next handover within 1 s (pp1) or 5 s (pp5). With two cells
+#   the next handover always goes back to the cell the UE just left. 1 s = the minimum time of stay of the
+#   3GPP mobility studies (TR 36.839); 5 s = a wider window. Times from the UE log: the UEs are started with
+#   --log_config.global_log_options wall_clock (OAI w46 common/utils/LOG/log.c: a time stamp "s.us" before
+#   each line; logging only, no change of the radio behaviour). "-" if the log has no time stamps.
 # Ping per UE to the DN (data network) during the timeline, every 0.2 s: loss in % and the longest time
 #   without a reply (gap, in s; about the interruption time of a handover or drop). The ping is also the
 #   UE's traffic: without traffic the UE detects no radio link failure from RLC retransmissions (hypothesis,
@@ -78,10 +83,22 @@ nlines() { local n; n=$(wc -l <"$1" 2>/dev/null); echo "${n:-0}"; }
 count() { # <file> <first line> <text>: number of lines from <first line> on that contain <text>
   local n; n=$(tail -n +"$2" "$1" 2>/dev/null | grep -cF "$3"); echo "${n:-0}"; }
 now() { date +%s.%N; }
-ping_eval() { # <ping -D output>: "<loss %> <longest gap between replies, s>" ("100 -" without any reply)
-  awk '/bytes from/ { t = substr($1, 2, length($1) - 2) + 0; if (p) { g = t - p; if (g > m) m = g }; p = t }
+pingpong() { # <UE log> <first line> <window s>: handovers followed by the next one within <window> s
+  local t
+  t=$(tail -n +"$2" "$1" 2>/dev/null | grep -F 'Processing reconfigurationWithSync' | grep -oE '^[^ ]*[0-9]{10}\.[0-9]{6}' |
+      grep -oE '[0-9]{10}\.[0-9]{6}')
+  local nh; nh=$(tail -n +"$2" "$1" 2>/dev/null | grep -cF 'Processing reconfigurationWithSync')
+  [[ $(grep -c . <<<"$t") == "${nh:-0}" || ${nh:-0} == 0 ]] || { echo "-"; return; }   # no time stamps
+  awk -v w="$3" 'NR > 1 && $1 - p <= w { n++ } { p = $1 } END { print n + 0 }' <<<"$t"; }
+ping_eval() { # <ping -D output> <ping start, s> <ping stop, s>: "<loss %> <longest time without a reply, s>"
+  # The gap includes the time from the start to the first reply and from the last reply to the stop: a UE
+  # that loses its link until the end has one long gap (4 Dec S4 baselines: before this, only the gaps
+  # between two replies were counted, so such an outage did not show).
+  awk -v s="$2" -v e="$3" '/bytes from/ { t = substr($1, 2, length($1) - 2) + 0; if (!f) f = t; if (p) { g = t - p; if (g > m) m = g }; p = t }
        /packets transmitted/ { tx = $1; rx = $4 }
-       END { if (!tx) { print "- -"; exit } if (!p) { print "100 -"; exit } printf "%.1f %.1f\n", 100 * (tx - rx) / tx, m }' "$1"; }
+       END { if (!tx) { print "- -"; exit } if (!p) { printf "100 %.1f\n", e - s; exit }
+             if (f - s > m) m = f - s; if (e - p > m) m = e - p
+             printf "%.1f %.1f\n", 100 * (tx - rx) / tx, m }' "$1"; }
 
 stop_ctrl() {
   [[ -n $ctrl_pid ]] || return 0
@@ -95,7 +112,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$out"
-head="time,scenario,mode,run,valid,why,rt_min,ue1_ho,ue2_ho,ue1_drops,ue2_drops,ue1_loss_pct,ue2_loss_pct,ue1_gap_s,ue2_gap_s,ue1_end,ue2_end,ctrl_sent,ctrl_confirmed,cu_fallbacks,neigh_s,result,dir"
+head="time,scenario,mode,run,valid,why,rt_min,ue1_ho,ue2_ho,ue1_drops,ue2_drops,ue1_loss_pct,ue2_loss_pct,ue1_gap_s,ue2_gap_s,ue1_pp1,ue2_pp1,ue1_pp5,ue2_pp5,ue1_end,ue2_end,ctrl_sent,ctrl_confirmed,cu_fallbacks,neigh_s,result,dir"
 # an older summary with other columns: keep it under a new name
 [[ -f $sum && $(head -1 "$sum") != "$head" ]] && mv "$sum" "$out/summary-old-$(date +%Y%m%d-%H%M%S).csv"
 [[ -f $sum ]] || echo "$head" >"$sum"
@@ -103,7 +120,7 @@ first_line=$(($(nlines "$sum") + 1))
 
 run_one() { # <mode> <run number>
   local mode=$1 k=$2 a3=$1 run valid=yes why="" rt_min="" result="-" u0=() h=() d=() e=()
-  local hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=() tp=() parts hubc p tu td tr ts
+  local ps pe p1=() p5=() hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=() tp=() parts hubc p tu td tr ts
   [[ $mode == decide ]] && a3=report
   run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"
@@ -153,6 +170,7 @@ run_one() { # <mode> <run number>
     for u in 1 2; do u0[u]=$(($(nlines "$(ue_log "$u")") + 1)); done
     hub0=$(($(nlines "$hub_out") + 1))
     cu0=$(($(nlines "$root/results/lab/cu.out") + 1))
+    ps=$(now)
     for u in 1 2; do
       ns=UE${u}_NS
       ip netns exec "${!ns}" ping -D -n -i 0.2 -W 1 -I "ue$u" "$DN_IP" >"$run/ping$u.txt" 2>&1 &
@@ -194,10 +212,13 @@ run_one() { # <mode> <run number>
       for p in "${tp[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
     fi
     for u in 1 2; do
+      pe=$(now)
       kill -INT "${pp[u]}" 2>/dev/null; wait "${pp[u]}" 2>/dev/null   # SIGINT: ping prints its summary
-      read -r "lo[u]" "gp[u]" < <(ping_eval "$run/ping$u.txt")
+      read -r "lo[u]" "gp[u]" < <(ping_eval "$run/ping$u.txt" "$ps" "$pe")
       h[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Processing reconfigurationWithSync')
       d[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Initiating RRC re-establishment')
+      p1[u]=$(pingpong "$(ue_log "$u")" "${u0[u]}" 1)
+      p5[u]=$(pingpong "$(ue_log "$u")" "${u0[u]}" 5)
       e[u]=$(serving "$u")
     done
     stop_ctrl
@@ -225,8 +246,8 @@ run_one() { # <mode> <run number>
 
   why=${why//,/;}   # one CSV field
   cp "$root/results/lab/cu.out" "$hub_out" "$(ue_log 1)" "$(ue_log 2)" "$run/" 2>/dev/null
-  echo "$(date -Is),$name,$mode,$k,$valid,\"${why}\",${rt_min:--},${h[1]:--},${h[2]:--},${d[1]:--},${d[2]:--},${lo[1]:--},${lo[2]:--},${gp[1]:--},${gp[2]:--},${e[1]:--},${e[2]:--},$sent,$conf,$fb,$nw,$result,$(basename "$run")" >>"$sum"
-  echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | ping loss ue1 ${lo[1]:--}% ue2 ${lo[2]:--}% | gap ue1 ${gp[1]:--} s ue2 ${gp[2]:--} s | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | CU fallbacks $fb | neighbours after ${nw} s | $result"
+  echo "$(date -Is),$name,$mode,$k,$valid,\"${why}\",${rt_min:--},${h[1]:--},${h[2]:--},${d[1]:--},${d[2]:--},${lo[1]:--},${lo[2]:--},${gp[1]:--},${gp[2]:--},${p1[1]:--},${p1[2]:--},${p5[1]:--},${p5[2]:--},${e[1]:--},${e[2]:--},$sent,$conf,$fb,$nw,$result,$(basename "$run")" >>"$sum"
+  echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | ping loss ue1 ${lo[1]:--}% ue2 ${lo[2]:--}% | gap ue1 ${gp[1]:--} s ue2 ${gp[2]:--} s | ping-pong 1 s ue1 ${p1[1]:--} ue2 ${p1[2]:--}, 5 s ue1 ${p5[1]:--} ue2 ${p5[2]:--} | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | CU fallbacks $fb | neighbours after ${nw} s | $result"
   stop_ctrl
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   last_valid=$valid
@@ -234,7 +255,9 @@ run_one() { # <mode> <run number>
 
 # Lab start for one run: <A3_MODE> <log file>. Starts the core too if it does not run.
 lab_up() {
-  E2E_NEIGH_DIAG=1 A3_MODE=$1 HUB_DUS=2 HUB_UES=2 HUB_INIT="$init" LAB_MODE=hub "$root/tools/lab-up.sh" >"$2" 2>&1
+  local tlog="--log_config.global_log_options wall_clock"   # time stamps in the UE logs (ping-pong count)
+  E2E_NEIGH_DIAG=1 A3_MODE=$1 HUB_DUS=2 HUB_UES=2 HUB_INIT="$init" LAB_MODE=hub UE1_EXTRA="$tlog" UE2_EXTRA="$tlog" \
+    "$root/tools/lab-up.sh" >"$2" 2>&1
 }
 
 # RUNS valid runs per mode; an invalid run is repeated (at most MAX_RETRY extra runs per mode)
@@ -248,5 +271,5 @@ for m in $MODES; do
   ((nv < RUNS)) && echo "   mode $m: only $nv of $RUNS valid runs after $k runs"
 done
 echo "== summary (results/scenario/summary.csv)"
-{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-22 | column -t -s,
+{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-26 | column -t -s,
 echo "== done"

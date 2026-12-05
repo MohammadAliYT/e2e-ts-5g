@@ -9,6 +9,8 @@
 # (A: du2, B: du1) at start and end, if a UE had a re-establishment, or if the hub rt was below 0.98.
 # It also prints the hub real-time factor: the range over the run, and the minimum per point (rt.txt lines inside
 # the point). A point with rt below 0.98 is invalid (W4 rule).
+# DIR=ul in the run's settings.txt (UL version of W8): UL throughput, UL MCS, UL BLER, PUSCH SNR and cell UL PRB
+# use instead of the DL values (no UL head-of-line delay: the controller has no UL buffer report).
 # Usage: python3 -I tools/load-summary.py [run folder]   (default: results/load/latest)
 import csv, glob, os, re, sys, time
 from statistics import mean
@@ -65,11 +67,24 @@ def rt_samples(run):
     return out
 
 
+def direction(run):
+    """Return 'dl' or 'ul' from settings.txt (runs before 4 Dec have no DIR line: dl)."""
+    try:
+        for line in open(os.path.join(run, "settings.txt")):
+            if line.startswith("DIR="):
+                return line.strip().split("=", 1)[1]
+    except OSError:
+        pass
+    return "dl"
+
+
 def main(run):
+    d = direction(run)
     rows = list(csv.DictReader(open(os.path.join(run, "ctrl.csv"))))
     points = list(csv.DictReader(open(os.path.join(run, "points.csv"))))
-    print(f"run {run}   hub rt {rt_range(run)}")
-    print("cfg gap rate | ue: ctrl/recv Mbit/s, mcs, bler, hol ms | DU PRB DL % | total ctrl | reest ue1/ue2 | serving end | rt min")
+    print(f"run {run}   direction {d.upper()}   hub rt {rt_range(run)}")
+    last = "hol ms" if d == "dl" else "pusch snr dB"
+    print(f"cfg gap rate | ue: ctrl/recv Mbit/s, mcs, bler, {last} | DU PRB {d.upper()} % | total ctrl | reest ue1/ue2 | serving end | rt min")
     total = {}
     rts = rt_samples(run)
     for p in points:
@@ -80,11 +95,12 @@ def main(run):
         for ue in ("1", "2"):
             u = [r for r in win if r["cu_ue_id"] == ue]
             rec = received(run, p["cfg"], p["gap_db"], p["rate"], ue)
-            ctrl_sum += avg(u, "dl_mbps")
-            line += (f" ue{ue} {avg(u, 'dl_mbps'):5.1f}/{rec:5.1f} mcs {avg(u, 'dl_mcs'):4.1f}"
-                     f" bler {avg(u, 'dl_bler'):.2f} hol {avg(u, 'dl_hol_us_mean') / 1000:6.1f} |")
+            ctrl_sum += avg(u, f"{d}_mbps")
+            extra = (f"hol {avg(u, 'dl_hol_us_mean') / 1000:6.1f}" if d == "dl" else f"snr {avg(u, 'pusch_snr'):5.1f}")
+            line += (f" ue{ue} {avg(u, f'{d}_mbps'):5.1f}/{rec:5.1f} mcs {avg(u, f'{d}_mcs'):4.1f}"
+                     f" bler {avg(u, f'{d}_bler'):.2f} {extra} |")
         for du in sorted({r["du"] for r in win}):
-            line += f" DU{du} {avg([r for r in win if r['du'] == du], 'cell_prb_dl'):3.0f}"
+            line += f" DU{du} {avg([r for r in win if r['du'] == du], f'cell_prb_{d}'):3.0f}"
         want = "du2" if p["cfg"] == "A" else "du1"
         # an rt line covers the 10 s before its time stamp: use the lines from start + 10 s to end + 10 s
         rt_in = [v for t, v in rts if float(p["t_start"]) + 10 <= t <= float(p["t_end"]) + 10]
@@ -96,7 +112,7 @@ def main(run):
         print(line)
         if valid:
             total[(p["cfg"], p["gap_db"], p["rate"])] = ctrl_sum
-    print("\ngap rate | total ctrl DL A  B  A-B (Mbit/s, positive = load move helps; valid points only)")
+    print(f"\ngap rate | total ctrl {d.upper()} A  B  A-B (Mbit/s, positive = load move helps; valid points only)")
     for (cfg, gap, rate), a in sorted(total.items(), key=lambda k: (float(k[0][1]), k[0][2])):
         if cfg != "A" or ("B", gap, rate) not in total:
             continue

@@ -1,0 +1,11 @@
+# UL capacity check per DU (4 Dec, after the UL load pre-test): UE2 alone sends 12 Mbit/s UL to DU2,
+# then UE1 alone sends 12 Mbit/s UL to DU1. Run in mode none (no handover).
+# Reason: in the UL pre-test UE2 on DU2 carried only about 2-3 Mbit/s UL at MCS 28, BLER 0, 12-15 % UL PRB,
+# but 12.4 Mbit/s on DU1. DU2 has ul_alloc_from_top = 1 (oai-gnb-ul-alloc-from-top.patch), DU1 has not.
+# Compare with DU_EXTRA='--MACRLCs.[0].ul_alloc_from_top 0' (the same OAI UL allocation on both DUs).
+# Format: see s1.txt.
+init loss ue1 du2 10
+init loss ue2 du1 10
+0   traffic ue2 ul 12M 40
+45  traffic ue1 ul 12M 40
+90  end
