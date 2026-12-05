@@ -1,0 +1,33 @@
+# S6 (mobility + load): UE1 walks from DU1 to DU2 (as S1 part A, 5 s per step, the old cell up to 30 dB
+# weaker) while DU2 carries load: UE2 near DU2 sends 10 Mbit/s UL, UE1 sends 5 Mbit/s UL.
+# Question: does the handover into the loaded cell hurt UE2, and how much do ping-pongs (Set-5) cost under load?
+# While UE1 is on DU1 near the crossing point, its UL reaches DU2 almost at full strength (co-channel); after
+# the move the DU2 scheduler separates the two UEs (UL pre-test 4 Dec, config A vs B).
+# KPIs besides the runner's: UE2 UL throughput, UL buffer and HARQ retransmissions during the crossing (ctrl.csv).
+# Rates as S5 (10 + 5): check rt in a pilot run first.
+init loss ue1 du2 10
+init loss ue2 du1 10
+0   traffic ue1 ul 5M 95
+0   traffic ue2 ul 10M 95
+10  loss ue1 du2 6
+15  loss ue1 du2 3
+20  loss ue1 du2 0
+25  loss ue1 du1 1
+30  loss ue1 du1 2
+35  loss ue1 du1 3
+40  loss ue1 du1 4
+45  loss ue1 du1 5
+50  loss ue1 du1 6
+55  loss ue1 du1 8
+60  loss ue1 du1 10
+65  loss ue1 du1 15
+70  loss ue1 du1 20
+75  loss ue1 du1 25
+80  loss ue1 du1 30
+90  end
+expect decide ue1 du2 1
+expect decide ue2 du2 0
+expect decide-base ue1 du2 1
+expect decide-base ue2 du2 0
+expect set1 ue1 du2 1
+expect set1 ue2 du2 0

@@ -53,6 +53,20 @@ static ue_view_win_t window_of(size_t di, ue_t const* u)
   }
   w.has_kpm = u->w_n_kpm > 0;
   w.kpm_dl_kbps = u->w_kpm_dl_thp;
+  w.rlc_delay_ms = u->w_kpm_rlc_delay_dl_us / 1000.0;
+  if (w.has_mac) {
+    w.ul_buf_kb = u->w_ul_buf_bytes_sum / u->w_n_mac / 1000.0;
+    w.phr_db = u->w_phr_sum / u->w_n_mac;
+  }
+  w.has_dl_retx = u->w_dl_prb > 0;
+  w.has_ul_retx = u->w_ul_prb > 0;
+  w.dl_retx_pct = w.has_dl_retx ? 100.0 * (double)u->w_dl_retx_prb / (double)u->w_dl_prb : 0.0;
+  w.ul_retx_pct = w.has_ul_retx ? 100.0 * (double)u->w_ul_retx_prb / (double)u->w_ul_prb : 0.0;
+  w.has_q = u->w_n_q > 0;
+  if (w.has_q) {
+    w.dl_hol_ms = u->w_dl_hol_us_sum / u->w_n_q / 1000.0;
+    w.dl_buf_kb = u->w_dl_buf_bytes_sum / u->w_n_q / 1000.0;
+  }
   return w;
 }
 
@@ -84,6 +98,13 @@ static void clear_radio(ue_view_t* v)
   med_clear(&v->dl_bler);
   med_clear(&v->ul_bler);
   med_clear(&v->ul_snr);
+  med_clear(&v->ul_buf_kb);
+  med_clear(&v->phr_db);
+  med_clear(&v->dl_retx_pct);
+  med_clear(&v->ul_retx_pct);
+  med_clear(&v->dl_hol_ms);
+  med_clear(&v->dl_buf_kb);
+  med_clear(&v->rlc_delay_ms);
 }
 
 /* Serving DU and RNTI from this window's DU entry */
@@ -141,7 +162,21 @@ static void update_medians(ue_view_t* v, ue_view_win_t const* w, bool traffic)
     med_push(&v->dl_bler, w->dl_bler);
     med_push(&v->ul_bler, w->ul_bler);
     med_push(&v->ul_snr, w->ul_snr);
+    med_push(&v->phr_db, w->phr_db); /* the UE sends PHR with UL data */
   }
+  /* load signals: a buffer of 0 without traffic is a valid value, so these use all windows */
+  if (w->has_mac)
+    med_push(&v->ul_buf_kb, w->ul_buf_kb);
+  if (w->has_dl_retx)
+    med_push(&v->dl_retx_pct, w->dl_retx_pct);
+  if (w->has_ul_retx)
+    med_push(&v->ul_retx_pct, w->ul_retx_pct);
+  if (w->has_q) {
+    med_push(&v->dl_hol_ms, w->dl_hol_ms);
+    med_push(&v->dl_buf_kb, w->dl_buf_kb);
+  }
+  if (w->has_kpm)
+    med_push(&v->rlc_delay_ms, w->rlc_delay_ms);
 }
 
 void ue_view_end_window(int64_t t_rel, int64_t now_us)

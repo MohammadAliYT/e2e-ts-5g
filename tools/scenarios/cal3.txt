@@ -1,0 +1,22 @@
+# cal3 (calibration for the S3 load rule, 5 Dec): record the load signals (UL buffer, PHR, HARQ, DL delay) of a
+# cell that two UEs share, with rising UL load. Not a test: no expect lines. Run in mode decide-base only
+# (the coverage rule moves UE2 to DU1 at the start; mode none has no neighbour measurement).
+# Start: UE1 near DU1, UE2 near DU2. At 0 s UE2 "walks" to a place where DU2 is 4 dB weaker than DU1:
+# the coverage rule (3 dB) moves UE2 to DU1. Then both UEs send UL: 5, 8, 12, 14 Mbit/s each, 25 s per step.
+# The UL pre-test of 4 Dec (results/load/ul-gap-*, config B) measured on one cell: 8 + 8 = 16.6 Mbit/s at 68 %
+# UL PRB, 12 + 12 = 24.9 at 80 % (rt 0.983), saturation about 30 at 88 % (rt 0.955, 5 Dec). The 14 + 14 step
+# will likely have rt < 0.98: the run is then marked invalid, but its data still show the signals near
+# saturation. Use MAX_RETRY=0 for this file.
+init loss ue1 du2 10
+init loss ue2 du1 10
+0   loss ue2 du1 0
+0   loss ue2 du2 4
+15  traffic ue1 ul 5M 25
+15  traffic ue2 ul 5M 25
+45  traffic ue1 ul 8M 25
+45  traffic ue2 ul 8M 25
+75  traffic ue1 ul 12M 25
+75  traffic ue2 ul 12M 25
+105 traffic ue1 ul 14M 25
+105 traffic ue2 ul 14M 25
+135 end

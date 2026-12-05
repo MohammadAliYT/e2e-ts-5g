@@ -68,6 +68,10 @@ void ue_window_reset(ue_t* u)
   u->w_dl_hol_us_max = u->w_dl_buf_bytes_max = 0;
   u->w_dl_mcs = u->w_ul_mcs = u->w_dl_bler = u->w_ul_bler = u->w_pusch_snr = u->w_pucch_snr = 0;
   u->w_n_mac = 0;
+  u->w_ul_buf_bytes_sum = u->w_phr_sum = 0;
+  u->w_ul_buf_bytes_max = 0;
+  u->w_dl_prb = u->w_ul_prb = u->w_dl_retx_prb = u->w_ul_retx_prb = 0;
+  u->w_dl_err = u->w_ul_err = 0;
   u->w_n_kpm = 0;
   u->w_kpm_dl_thp = u->w_kpm_ul_thp = u->w_kpm_prb_dl = u->w_kpm_prb_ul = 0;
   u->w_kpm_rlc_delay_dl_us = 0;

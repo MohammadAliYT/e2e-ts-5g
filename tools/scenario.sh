@@ -8,6 +8,8 @@
 #   MODES     modes to run (default "decide"):
 #             decide = the UE sends A3 reports, the CU does not hand over, the controller rules decide
 #                      (A3_MODE=report, E2E_DECIDE=1)
+#             decide-base = as decide, with the phase 4 load rules off (E2E_LOAD=0): coverage and degradation
+#                      rules only. Compare decide with decide-base to see what the load signals change.
 #             set1, set5 = 3GPP baselines (TR 36.839 sets): the CU hands over on the UE's A3 report
 #             none   = B0: no A3 report config, no handover
 #             The controller runs in every mode (it records KPM), but it hands over only in mode decide.
@@ -63,7 +65,7 @@ ctrl_pid=""
 [[ -x $ctrl ]] || { echo "controller not built: $ctrl"; exit 1; }
 ss -HlnS | grep -q ':38412' || { echo "core not running - start the lab once with tools/lab-up.sh first"; exit 1; }
 for m in $MODES; do
-  case $m in decide | set1 | set5 | none) ;; *) echo "unknown mode: $m (decide, set1, set5, none)"; exit 1 ;; esac
+  case $m in decide | decide-base | set1 | set5 | none) ;; *) echo "unknown mode: $m (decide, decide-base, set1, set5, none)"; exit 1 ;; esac
 done
 grep -Eq '^[0-9.]+ +end *$' "$scen" || { echo "no end line in $scen"; exit 1; }
 pgrep -x e2e_ctrl >/dev/null && { echo "e2e_ctrl runs already - stop it first (one xApp at a time)"; exit 1; }
@@ -121,7 +123,7 @@ first_line=$(($(nlines "$sum") + 1))
 run_one() { # <mode> <run number>
   local mode=$1 k=$2 a3=$1 run valid=yes why="" rt_min="" result="-" u0=() h=() d=() e=()
   local ps pe p1=() p5=() hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=() tp=() parts hubc p tu td tr ts
-  [[ $mode == decide ]] && a3=report
+  [[ $mode == decide || $mode == decide-base ]] && a3=report
   run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"
   cp "$scen" "$run/"
@@ -153,6 +155,7 @@ run_one() { # <mode> <run number>
   if [[ $valid == yes ]]; then
     envs=(E2E_CSV="$run/ctrl.csv" XAPP_DURATION=3600)
     [[ $mode == decide ]] && envs+=(E2E_DECIDE=1)
+    [[ $mode == decide-base ]] && envs+=(E2E_DECIDE=1 E2E_LOAD=0)
     ip netns exec "$RAN_NS" env "${envs[@]}" "$ctrl" >"$run/ctrl.log" 2>&1 &
     ctrl_pid=$!
     if [[ $mode != none ]]; then   # mode none: no A3 report config, so no neighbour measurement

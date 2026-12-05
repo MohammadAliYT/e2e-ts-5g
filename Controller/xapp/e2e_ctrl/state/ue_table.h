@@ -30,6 +30,10 @@ typedef struct {
   bool rlc_ts_init;
   int64_t last_rlc_ts;
 
+  /* MAC: last cumulative PRB and HARQ error counters (OAI ran_func_mac.c: total_rbs, total_rbs_retx, errors) */
+  bool mac_init;
+  uint32_t last_dl_prb, last_ul_prb, last_dl_retx_prb, last_ul_retx_prb, last_dl_err, last_ul_err;
+
   /* ---- accumulators of the current 1 s window (reset by ue_window_reset) ---- */
   uint64_t w_dl_bytes, w_ul_bytes;
   int64_t w_dl_dt_us, w_ul_dt_us;
@@ -44,6 +48,13 @@ typedef struct {
 
   double w_dl_mcs, w_ul_mcs, w_dl_bler, w_ul_bler, w_pusch_snr, w_pucch_snr; /* sums */
   uint32_t w_n_mac;
+  /* UL buffer: the gNB estimate of the bytes the UE still has to send (BSR minus scheduled bytes);
+   * PHR: power headroom in dB (gNB_scheduler_ulsch.c). Sums over the MAC reports of the window. */
+  double w_ul_buf_bytes_sum, w_phr_sum;
+  uint32_t w_ul_buf_bytes_max;
+  /* HARQ: PRBs and PRBs of retransmissions, HARQ errors (failed after the last round), in this window */
+  uint64_t w_dl_prb, w_ul_prb, w_dl_retx_prb, w_ul_retx_prb;
+  uint32_t w_dl_err, w_ul_err;
 
   uint32_t w_n_kpm;
   double w_kpm_dl_thp, w_kpm_ul_thp; /* kbps, last report in window */

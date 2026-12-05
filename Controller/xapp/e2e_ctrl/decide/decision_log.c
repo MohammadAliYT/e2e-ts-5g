@@ -17,7 +17,11 @@ static const char COLUMNS[] =
     "srv_rsrp_dbm,srv_age_ms,nb_du,nb_rsrp_dbm,nb_age_ms,n_reports,"
     "dl_mcs_med,dl_bler_med,dl_mbps_med,ul_mbps_med,ul_mcs_med,ul_snr_med,"
     "srv_prb_dl_med,srv_prb_ul_med,nb_prb_dl_med,nb_prb_ul_med,"
-    "ho_pending,policy,target_du,cause,rule,reason,blocked_by,action,sent,ho_state\n";
+    "ho_pending,policy,target_du,cause,rule,reason,blocked_by,action,sent,ho_state,"
+    /* phase 4 load signals: this UE (medians), then the serving and the neighbour cell */
+    "ul_buf_kb_med,phr_db_med,dl_retx_pct_med,ul_retx_pct_med,dl_hol_ms_med,dl_buf_kb_med,rlc_delay_ms_med,"
+    "srv_dl_mbps,srv_ul_mbps,srv_ul_buf_kb_max,srv_ul_retx_pct_max,srv_dl_hol_ms_max,"
+    "nb_dl_mbps,nb_ul_mbps,nb_ul_buf_kb_max,nb_ul_retx_pct_max,nb_dl_hol_ms_max\n";
 
 /* Main CSV path "x.csv" -> "x_decide.csv"; without ".csv" -> append "_decide.csv" */
 static void derive_path(char* out, size_t len)
@@ -60,6 +64,16 @@ static void num(FILE* f, double v, int decimals)
     fprintf(f, "%.*f", decimals, v);
 }
 
+/* Load columns of one cell (empty if !ok) */
+static void cell_cols(FILE* f, cell_snap_t const* c, bool ok)
+{
+  num(f, ok ? c->dl_mbps : NAN, 3);
+  num(f, ok ? c->ul_mbps : NAN, 3);
+  num(f, ok ? c->ul_buf_kb_max : NAN, 1);
+  num(f, ok ? c->ul_retx_pct_max : NAN, 1);
+  num(f, ok ? c->dl_hol_ms_max : NAN, 1);
+}
+
 static int64_t age_ms(int64_t now_us, int64_t t_us) { return (now_us - t_us) / 1000; }
 
 void decision_log_write(int64_t t_s, int64_t t_rel, decision_row_t const* r)
@@ -100,8 +114,19 @@ void decision_log_write(int64_t t_s, int64_t t_rel, decision_row_t const* r)
   fprintf(f, ",%d,%s,", s->ho_pending ? 1 : 0, dec_action_str(d->action));
   if (d->action == DEC_MOVE)
     fprintf(f, "%d", d->target_di + 1);
-  fprintf(f, ",%s,%s,%s,%s,%s,%d,%s\n", dec_cause_str(d->cause), d->rule, d->reason,
+  fprintf(f, ",%s,%s,%s,%s,%s,%d,%s", dec_cause_str(d->cause), d->rule, d->reason,
           r->blocked_by != NULL ? r->blocked_by : "", move ? "MOVE" : "STAY", r->sent ? 1 : 0, r->ho_state);
+
+  num(f, s->ul_buf_kb, 1);
+  num(f, s->phr_db, 1);
+  num(f, s->dl_retx_pct, 1);
+  num(f, s->ul_retx_pct, 1);
+  num(f, s->dl_hol_ms, 1);
+  num(f, s->dl_buf_kb, 1);
+  num(f, s->rlc_delay_ms, 1);
+  cell_cols(f, &s->cell[s->serving_di], true);
+  cell_cols(f, s->has_nb ? &s->cell[s->nb_di] : NULL, s->has_nb);
+  fputc('\n', f);
 }
 
 void decision_log_flush(void)

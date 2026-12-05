@@ -16,6 +16,11 @@
 typedef struct {
   double prb_dl, prb_ul; /* median cell PRB use, % (state/cell_view.h) */
   uint32_t n_ue;         /* UEs that reported on this DU in the last window */
+  /* load signals over the UEs served by this DU (medians per UE; 0 when no UE): */
+  double dl_mbps, ul_mbps;   /* sum of the UE throughputs */
+  double ul_buf_kb_max;      /* largest UL buffer of a UE */
+  double ul_retx_pct_max;    /* largest UL HARQ retransmission share of a UE */
+  double dl_hol_ms_max;      /* largest DL head-of-line delay of a UE */
 } cell_snap_t;
 
 typedef struct {
@@ -42,6 +47,12 @@ typedef struct {
   /* medians of the last MED_WINDOWS windows (state/ue_view.h) */
   double dl_mcs, dl_bler, dl_mbps, ul_mbps;
   double ul_mcs, ul_snr_db; /* UL radio on the serving DU (PUSCH SNR); NAN without UL traffic data */
+  /* load signals on the serving DU (phase 4), medians; NAN if not known */
+  double ul_buf_kb;              /* UL buffer: gNB estimate of the data that waits in the UE (BSR) */
+  double phr_db;                 /* power headroom: NAN without UL traffic */
+  double dl_retx_pct, ul_retx_pct; /* HARQ: % of PRBs that were retransmissions */
+  double dl_hol_ms, dl_buf_kb;   /* DL: head-of-line delay and RLC buffer */
+  double rlc_delay_ms;           /* KPM DRB.RlcSduDelayDl */
 
   size_t n_du;
   cell_snap_t cell[MAX_DU];

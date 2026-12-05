@@ -1,0 +1,38 @@
+# S5 (degradation + load): as S4 (the uplink of DU1 gets worse, its downlink stays the same), but the target
+# cell DU2 carries load: UE2 sends 10 Mbit/s UL (S4: 5 Mbit/s). UE1 sends 5 Mbit/s UL as in S4.
+# Question: when the controller moves UE1 off the degraded DU1, does DU2 still serve UE2 (no cascade)?
+# KPIs besides the runner's: UE2 UL throughput and UL buffer before and after the move (ctrl.csv).
+# Rates: a split of the two UEs over the two co-channel cells costs real time (UL pre-test 4 Dec: 8 + 8 at
+# gap 6 dB gave rt 0.957). S4 at 5 + 5 held rt >= 0.98. 10 + 5 is a step up: check rt in a pilot run first.
+# UE1 near DU1, DU2 5 dB weaker for UE1 (as S4). UE2 near DU2. Noise at DU1 -60 -> -40 dBFS, 1 dB per 5 s.
+# Without a move (set1, set5, none) UE1 should lose its link (S4 result); the controller should move it.
+init loss ue1 du2 5
+init loss ue2 du1 10
+0   traffic ue1 ul 5M 135
+0   traffic ue2 ul 10M 135
+10  noise du1 -60
+15  noise du1 -59
+20  noise du1 -58
+25  noise du1 -57
+30  noise du1 -56
+35  noise du1 -55
+40  noise du1 -54
+45  noise du1 -53
+50  noise du1 -52
+55  noise du1 -51
+60  noise du1 -50
+65  noise du1 -49
+70  noise du1 -48
+75  noise du1 -47
+80  noise du1 -46
+85  noise du1 -45
+90  noise du1 -44
+95  noise du1 -43
+100  noise du1 -42
+105  noise du1 -41
+110  noise du1 -40
+130 end
+expect decide ue1 du2 1
+expect decide ue2 du2 0
+expect decide-base ue1 du2 1
+expect decide-base ue2 du2 0

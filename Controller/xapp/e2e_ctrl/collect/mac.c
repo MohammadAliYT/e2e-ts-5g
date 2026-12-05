@@ -1,8 +1,39 @@
 /* collect/mac.c - MAC service model reports -> UE table. See mac.h. */
 #include "collect/mac.h"
 
+#include <stdint.h>
+
 #include "state/ue_table.h"
 #include "util/time_now_us.h"
+
+/* Change of a cumulative counter. A smaller value means a reset (new MAC entity): no change counted. */
+static uint32_t delta(uint32_t now, uint32_t last) { return now >= last ? now - last : 0; }
+
+/* OAI w46 ran_func_mac.c: bsr = estimated_ul_buffer - sched_ul_bytes as uint32_t. When more bytes are
+ * scheduled than estimated, the difference wraps to a value near 2^32 (seen: 4294966816 = -480).
+ * Such a value means "nothing waits": 0. */
+static uint32_t ul_buf_bytes(uint32_t bsr) { return bsr > (uint32_t)INT32_MAX ? 0 : bsr; }
+
+/* HARQ counters: PRBs, PRBs of retransmissions, errors (index 4 = errors, ran_func_mac.c) */
+static void harq(ue_t* u, mac_ue_stats_impl_t const* s)
+{
+  uint32_t const dl_err = s->dl_harq[4], ul_err = s->ul_harq[4];
+  if (u->mac_init) {
+    u->w_dl_prb += delta(s->dl_aggr_prb, u->last_dl_prb);
+    u->w_ul_prb += delta(s->ul_aggr_prb, u->last_ul_prb);
+    u->w_dl_retx_prb += delta(s->dl_aggr_retx_prb, u->last_dl_retx_prb);
+    u->w_ul_retx_prb += delta(s->ul_aggr_retx_prb, u->last_ul_retx_prb);
+    u->w_dl_err += delta(dl_err, u->last_dl_err);
+    u->w_ul_err += delta(ul_err, u->last_ul_err);
+  }
+  u->mac_init = true;
+  u->last_dl_prb = s->dl_aggr_prb;
+  u->last_ul_prb = s->ul_aggr_prb;
+  u->last_dl_retx_prb = s->dl_aggr_retx_prb;
+  u->last_ul_retx_prb = s->ul_aggr_retx_prb;
+  u->last_dl_err = dl_err;
+  u->last_ul_err = ul_err;
+}
 
 void collect_mac(size_t di, sm_ag_if_rd_t const* rd)
 {
@@ -25,6 +56,12 @@ void collect_mac(size_t di, sm_ag_if_rd_t const* rd)
     u->w_ul_bler += s->ul_bler;
     u->w_pusch_snr += s->pusch_snr;
     u->w_pucch_snr += s->pucch_snr;
+    uint32_t const buf = ul_buf_bytes(s->bsr);
+    u->w_ul_buf_bytes_sum += buf;
+    if (buf > u->w_ul_buf_bytes_max)
+      u->w_ul_buf_bytes_max = buf;
+    u->w_phr_sum += s->phr;
+    harq(u, s);
     u->w_n_mac++;
   }
   ue_table_unlock();

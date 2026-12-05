@@ -37,6 +37,13 @@ typedef struct {
   double ul_snr;                           /* PUSCH SNR, mean of the window (dB) */
   bool has_kpm;
   double kpm_dl_kbps;
+  double rlc_delay_ms;                     /* KPM DRB.RlcSduDelayDl (has_kpm) */
+  /* load signals (phase 4) */
+  double ul_buf_kb, phr_db;                /* MAC: UL buffer mean, power headroom mean (has_mac) */
+  bool has_dl_retx, has_ul_retx;           /* PRBs used in the window */
+  double dl_retx_pct, ul_retx_pct;         /* HARQ: % of PRBs that were retransmissions */
+  bool has_q;                              /* RLC queue samples */
+  double dl_hol_ms, dl_buf_kb;             /* DL head-of-line delay mean, DL RLC buffer mean */
 } ue_view_win_t;
 
 typedef struct {
@@ -58,6 +65,8 @@ typedef struct {
   med_t dl_mbps, ul_mbps, kpm_dl_kbps;
   /* medians: radio on the serving DU (only windows with traffic, cleared after a handover) */
   med_t dl_mcs, ul_mcs, dl_bler, ul_bler, ul_snr;
+  /* medians: load signals on the serving DU (phase 4; cleared after a handover) */
+  med_t ul_buf_kb, phr_db, dl_retx_pct, ul_retx_pct, dl_hol_ms, dl_buf_kb, rlc_delay_ms;
 
   /* this window */
   bool updated;     /* true after ue_view_end_window() if a DU entry reported */

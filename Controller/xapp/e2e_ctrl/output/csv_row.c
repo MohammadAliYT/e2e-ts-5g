@@ -15,7 +15,9 @@ static const char CSV_HEADER[] =
     /* phase 1a, DL queue (RLC SM, DRB 1) */
     "dl_hol_us_mean,dl_hol_us_max,dl_buf_bytes_mean,dl_buf_bytes_max,"
     /* phase 1b, UE MeasurementReports via the CU (RC REPORT style 1); SSB RSRP in dBm = index - 157 */
-    "srv_pci,srv_rsrp_dbm,srv_age_ms,nb_pci,nb_rsrp_dbm,nb_age_ms,n_nb,n_meas_cu\n";
+    "srv_pci,srv_rsrp_dbm,srv_age_ms,nb_pci,nb_rsrp_dbm,nb_age_ms,n_nb,n_meas_cu,"
+    /* phase 4 load signals (MAC SM): UL buffer (gNB estimate), power headroom, HARQ */
+    "ul_buf_bytes_mean,ul_buf_bytes_max,phr_db,dl_prb_n,ul_prb_n,dl_retx_pct,ul_retx_pct,dl_harq_err,ul_harq_err\n";
 
 /* ",value" or just "," when the value is missing */
 static void num(FILE* f, double v, bool valid, const char* fmt)
@@ -103,6 +105,14 @@ void csv_row_write(FILE* f, int64_t t_s, int64_t t_rel, size_t du_no, du_info_t 
   num(f, (double)u->w_dl_buf_bytes_max, q, "%.0f");
 
   meas_cols(f, t_s, cu);
+
+  num(f, mac ? u->w_ul_buf_bytes_sum / nm : NAN, mac, "%.0f");
+  num(f, (double)u->w_ul_buf_bytes_max, mac, "%.0f");
+  num(f, mac ? u->w_phr_sum / nm : NAN, mac, "%.1f");
+  fprintf(f, ",%" PRIu64 ",%" PRIu64, u->w_dl_prb, u->w_ul_prb);
+  num(f, u->w_dl_prb > 0 ? 100.0 * (double)u->w_dl_retx_prb / (double)u->w_dl_prb : NAN, true, "%.1f");
+  num(f, u->w_ul_prb > 0 ? 100.0 * (double)u->w_ul_retx_prb / (double)u->w_ul_prb : NAN, true, "%.1f");
+  fprintf(f, ",%u,%u", u->w_dl_err, u->w_ul_err);
   fputc('\n', f);
 }
 

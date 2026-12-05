@@ -46,6 +46,32 @@ static void meas(ue_snap_t* s, ran_nodes_t const* ran, cu_meas_t const* m)
   }
 }
 
+static void add_max(double* to, med_t const* m)
+{
+  double const v = med_or_nan(m);
+  if (isfinite(v) && v > *to)
+    *to = v;
+}
+
+/* Load signals per cell from all UEs in the view that are served by that DU */
+static void cell_load(ue_snap_t* s)
+{
+  for (size_t i = 0; i < MAX_UE; i++) {
+    ue_view_t const* u = ue_view_slot(i);
+    if (!u->used || u->serving_di < 0 || (size_t)u->serving_di >= s->n_du)
+      continue;
+    cell_snap_t* c = &s->cell[u->serving_di];
+    double const dl = med_or_nan(&u->dl_mbps), ul = med_or_nan(&u->ul_mbps);
+    if (isfinite(dl))
+      c->dl_mbps += dl;
+    if (isfinite(ul))
+      c->ul_mbps += ul;
+    add_max(&c->ul_buf_kb_max, &u->ul_buf_kb);
+    add_max(&c->ul_retx_pct_max, &u->ul_retx_pct);
+    add_max(&c->dl_hol_ms_max, &u->dl_hol_ms);
+  }
+}
+
 void snapshot_build(ue_snap_t* s, ran_nodes_t const* ran, ue_view_t const* v, int64_t now_us)
 {
   memset(s, 0, sizeof(*s));
@@ -67,6 +93,13 @@ void snapshot_build(ue_snap_t* s, ran_nodes_t const* ran, ue_view_t const* v, in
   s->ul_mbps = med_or_nan(&v->ul_mbps);
   s->ul_mcs = med_or_nan(&v->ul_mcs);
   s->ul_snr_db = med_or_nan(&v->ul_snr);
+  s->ul_buf_kb = med_or_nan(&v->ul_buf_kb);
+  s->phr_db = med_or_nan(&v->phr_db);
+  s->dl_retx_pct = med_or_nan(&v->dl_retx_pct);
+  s->ul_retx_pct = med_or_nan(&v->ul_retx_pct);
+  s->dl_hol_ms = med_or_nan(&v->dl_hol_ms);
+  s->dl_buf_kb = med_or_nan(&v->dl_buf_kb);
+  s->rlc_delay_ms = med_or_nan(&v->rlc_delay_ms);
 
   s->n_du = ran->n_du;
   for (size_t di = 0; di < ran->n_du; di++) {
@@ -75,4 +108,5 @@ void snapshot_build(ue_snap_t* s, ran_nodes_t const* ran, ue_view_t const* v, in
     s->cell[di].prb_ul = med_or_nan(&c->prb_ul);
     s->cell[di].n_ue = c->n_ue;
   }
+  cell_load(s);
 }
