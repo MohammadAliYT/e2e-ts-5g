@@ -20,6 +20,16 @@ typedef struct {
   unsigned deg_windows;  /* degradation: condition true in this many windows in a row */
   double deg_max_gap_db; /* degradation: target at most this much weaker than the serving cell (DL RSRP) */
   double deg_block_s;    /* after a degradation move: no move back to the degraded DU for this long */
+  bool load_on;          /* load rule (S3) on */
+  bool load_moves;       /* load rule may move (else it only reports the load problem) */
+  double load_buf_kb;    /* load: UE not served when its UL buffer median is at least this */
+  unsigned load_windows; /* load: condition true in this many windows in a row */
+  double load_srv_prb;   /* load: serving cell UL PRB median at least this (%) */
+  double load_tgt_prb;   /* load: target cell UL PRB median at most this (%) */
+  double load_max_gap_db; /* load: target at most this much weaker (DL RSRP) */
+  double load_verify_s;  /* load: check the result after this long on the new DU */
+  double load_verify_drop; /* load: undo if the UL total fell by more than this share */
+  double load_block_s;   /* load: after an undo, no load move of this UE for this long */
 } decide_cfg_t;
 
 /* Reads one variable: NULL or "" = not set */

@@ -61,10 +61,17 @@ static void test_cfg_defaults(void)
   CHECK(c.deg_max_gap_db == 6.0);
   CHECK(c.deg_block_s == 300.0);
 
-  char line[300];
+  CHECK(c.load_on);
+  CHECK(c.load_buf_kb == 50.0);
+  CHECK(c.load_windows == 3);
+  CHECK(c.load_max_gap_db == 4.0);
+
+  char line[600];
   decide_cfg_print(&c, line, sizeof(line));
   CHECK(strcmp(line, "cov_margin_db=3 cov_max_age_s=2 cov_reports=2 hold_s=10 fail_block_s=30 deg_ul_snr_db=10 "
-                     "deg_windows=2 deg_max_gap_db=6 deg_block_s=300")
+                     "deg_windows=2 deg_max_gap_db=6 deg_block_s=300 load=1 load_moves=0 load_buf_kb=50 load_windows=3 "
+                     "load_srv_prb=70 load_tgt_prb=50 load_max_gap_db=4 load_verify_s=6 load_verify_drop=0.1 "
+                     "load_block_s=300")
         == 0);
 }
 
@@ -522,6 +529,265 @@ static void test_stability(void)
   CHECK(stab_check(&m, &c, &s, 1) == NULL);
 }
 
+/* ---- load rule (S3) ---- */
+
+/* UE2 on DU1 (full: 90 % UL PRB), UL buffer 120 kB, UL radio fine; DU2 4 dB weaker and empty */
+static ue_snap_t snap_loaded(void)
+{
+  ue_snap_t s = snap_strong_neighbour();
+  s.nb_rsrp_dbm = -94; /* serving -90: DU2 4 dB weaker, no coverage move */
+  s.active = true;
+  s.ul_snr_db = 20.0;
+  s.ul_mcs = 16.0;
+  s.ul_buf_kb = 120.0;
+  s.cell[0].prb_ul = 90.0;
+  s.cell[0].ul_mbps = 20.0;
+  s.cell[1].prb_ul = 5.0;
+  s.cell[1].ul_mbps = 0.0;
+  return s;
+}
+
+/* Next window with a new report: DU2 4 dB weaker (or as nb) */
+static void next_loaded(ue_snap_t* s) { next_window(s, true, s->nb_rsrp_dbm); }
+
+/* Settings with load moves on (mode mlb) */
+static void load_mlb(decide_cfg_t* c)
+{
+  env_clear();
+  env_set(LOAD_MOVES_ENV, "1");
+  CHECK(load(c));
+  CHECK(c->load_moves);
+  env_clear();
+}
+
+/* Run the rule until it moves; returns the window count (0 = no move in 10 windows) */
+static int windows_to_move(decide_cfg_t const* c, ue_snap_t* s, policy_mem_t* m, decision_t* d)
+{
+  for (int w = 1; w <= 10; w++) {
+    *d = decide_any(c, s, m);
+    if (d->action == DEC_MOVE)
+      return w;
+    next_loaded(s);
+  }
+  return 0;
+}
+
+static void test_load_move(void)
+{
+  decide_cfg_t c;
+  load_mlb(&c);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 3);
+  CHECK(d.target_di == 1);
+  CHECK(d.cause == CAUSE_LOAD);
+  CHECK(strcmp(d.rule, "load") == 0);
+  CHECK(m.load_from_di == 0 && m.load_to_di == 1);
+  CHECK(m.load_gap_db == 4.0);
+  CHECK(m.load_total_before == 20.0);
+}
+
+/* Each missing condition: no load move */
+static void test_load_conditions(void)
+{
+  decide_cfg_t c;
+  load_mlb(&c);
+  for (int k = 0; k < 7; k++) {
+    policy_mem_t m;
+    policy_mem_init(&m);
+    ue_snap_t s = snap_loaded();
+    switch (k) {
+    case 0: s.ul_buf_kb = 30.0; break;        /* served (cal3: <= about 30 kB on a full cell) */
+    case 1: s.ul_snr_db = 8.0; break;         /* radio problem: degradation rule, not load */
+    case 2: s.cell[0].prb_ul = 50.0; break;   /* serving cell not full */
+    case 3: s.nb_rsrp_dbm = -96; break;       /* neighbour 6 dB weaker (limit 4) */
+    case 4: s.cell[1].prb_ul = 60.0; break;   /* neighbour busy */
+    case 5: s.cell[1].ul_buf_kb_max = 80.0; break; /* a UE on the neighbour is not served */
+    case 6: s.has_nb = false; break;          /* no neighbour reported */
+    }
+    decision_t d;
+    int const w = windows_to_move(&c, &s, &m, &d);
+    CHECK(w == 0 || d.cause != CAUSE_LOAD);  /* case 1: the degradation rule moves, not the load rule */
+    CHECK(k != 1 || (w > 0 && d.cause == CAUSE_DEGRADATION));
+  }
+  /* load rule off (mode decide-base): no move */
+  env_set(LOAD_ENV, "0");
+  CHECK(load(&c));
+  CHECK(!c.load_on);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 0);
+  env_clear();
+}
+
+/* After the move: on DU2 from the next windows on. now DU1 is 4 dB stronger. */
+static void arrive(ue_snap_t* s)
+{
+  s->serving_di = 1;
+  s->nb_di = 0;
+  s->s_on_du = 1;
+  s->srv_rsrp_dbm = -94;
+  s->nb_rsrp_dbm = -90;
+  s->ul_buf_kb = NAN; /* cleared after the handover */
+}
+
+static void next_on_du2(ue_snap_t* s)
+{
+  s->now_us += 1000000LL;
+  s->srv_t_us = s->nb_t_us = s->now_us - 300000;
+  s->srv_rsrp_dbm = -94;
+  s->nb_rsrp_dbm = -90;
+  s->s_on_du++;
+}
+
+/* Good result: kept; the coverage rule does not move the UE back at +4 dB (offset 4 + margin 3 = 7) */
+static void test_load_keep(void)
+{
+  decide_cfg_t c;
+  load_mlb(&c);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 3);
+  arrive(&s);
+  s.ul_buf_kb = 10.0;
+  s.cell[0].ul_mbps = 12.0;
+  s.cell[1].ul_mbps = 10.0; /* total 22 >= 20 */
+  for (int w = 0; w < 30; w++) {
+    d = decide_any(&c, &s, &m);
+    CHECK(d.action == DEC_STAY);
+    next_on_du2(&s);
+  }
+  CHECK(m.load_verified);
+  /* DU1 7 dB stronger: now the coverage rule moves the UE back */
+  for (int w = 0; w < 3; w++) {
+    s.now_us += 1000000LL;
+    s.srv_t_us = s.nb_t_us = s.now_us - 300000;
+    s.nb_rsrp_dbm = -87;
+    d = decide_any(&c, &s, &m);
+  }
+  CHECK(d.action == DEC_MOVE && d.cause == CAUSE_COVERAGE && d.target_di == 0);
+}
+
+/* Bad result (UL total fell): undo after load_verify_s, repeated until back, then load moves blocked */
+static void test_load_undo(void)
+{
+  decide_cfg_t c;
+  load_mlb(&c);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 3);
+  arrive(&s);
+  s.ul_buf_kb = 10.0;
+  s.cell[0].ul_mbps = 10.0;
+  s.cell[1].ul_mbps = 4.0; /* total 14 < 20 * 0.9 */
+  int undo_at = 0;
+  for (int w = 1; w <= 10 && undo_at == 0; w++) {
+    d = decide_any(&c, &s, &m);
+    if (d.action == DEC_MOVE)
+      undo_at = (int)s.s_on_du;
+    else
+      next_on_du2(&s);
+  }
+  CHECK(undo_at == 6);
+  CHECK(d.cause == CAUSE_LOAD_UNDO && d.target_di == 0);
+  /* the undo waits for the handover: repeated in the next window */
+  next_on_du2(&s);
+  d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_MOVE && d.cause == CAUSE_LOAD_UNDO);
+  /* back on DU1, still not served: no new load move for load_block_s */
+  ue_snap_t b = snap_loaded();
+  b.now_us = s.now_us + 1000000LL;
+  b.srv_t_us = b.nb_t_us = b.now_us - 300000;
+  for (int w = 0; w < 20; w++) {
+    d = decide_any(&c, &b, &m);
+    CHECK(d.action == DEC_STAY);
+    next_loaded(&b);
+  }
+  CHECK(strstr(d.reason, "blocked") != NULL);
+  b.now_us += 300 * 1000000LL;
+  b.srv_t_us = b.nb_t_us = b.now_us - 300000;
+  CHECK(windows_to_move(&c, &b, &m, &d) == 3);
+}
+
+/* Undo also when the UE is still not served on the new DU */
+static void test_load_undo_not_served(void)
+{
+  decide_cfg_t c;
+  load_mlb(&c);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 3);
+  arrive(&s);
+  s.ul_buf_kb = 200.0;
+  s.cell[0].ul_mbps = 15.0;
+  s.cell[1].ul_mbps = 8.0;
+  for (int w = 0; w < 6; w++) {
+    d = decide_any(&c, &s, &m);
+    next_on_du2(&s);
+  }
+  CHECK(d.action == DEC_MOVE && d.cause == CAUSE_LOAD_UNDO);
+}
+
+/* The handover of a load move does not happen: after hold_s the rule forgets it and may try again */
+static void test_load_no_handover(void)
+{
+  decide_cfg_t c;
+  load_mlb(&c);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 3);
+  next_loaded(&s);
+  d = decide_any(&c, &s, &m);
+  CHECK(d.action == DEC_STAY && strstr(d.reason, "waiting") != NULL);
+  for (int w = 0; w < 12; w++)
+    next_loaded(&s);
+  CHECK(windows_to_move(&c, &s, &m, &d) == 3);
+}
+
+/* Default (load moves off): the load problem is reported, never a move */
+static void test_load_report_only(void)
+{
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  CHECK(!c.load_moves);
+  policy_mem_t m;
+  policy_mem_init(&m);
+  ue_snap_t s = snap_loaded();
+  decision_t d;
+  CHECK(windows_to_move(&c, &s, &m, &d) == 0);
+  CHECK(strcmp(d.rule, "load") == 0);
+  CHECK(strstr(d.reason, "no co-channel load move") != NULL);
+}
+
+/* The undo ignores the hold, but not a pending handover */
+static void test_stab_undo(void)
+{
+  stab_mem_t m;
+  stab_init(&m);
+  ue_snap_t s = snap_loaded();
+  s.s_on_du = 6;
+  decide_cfg_t c;
+  env_clear();
+  CHECK(load(&c));
+  CHECK(stab_check(&m, &c, &s, 0) != NULL); /* hold 10 s */
+  CHECK(stab_check_undo(&m, &s, 0) == NULL);
+  s.ho_pending = true;
+  CHECK(stab_check_undo(&m, &s, 0) != NULL);
+}
+
 int main(void)
 {
   test_cfg_defaults();
@@ -541,6 +807,14 @@ int main(void)
   test_deg_coverage_first();
   test_deg_block();
   test_stability();
+  test_load_move();
+  test_load_conditions();
+  test_load_keep();
+  test_load_undo();
+  test_load_undo_not_served();
+  test_load_no_handover();
+  test_stab_undo();
+  test_load_report_only();
   printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;
 }

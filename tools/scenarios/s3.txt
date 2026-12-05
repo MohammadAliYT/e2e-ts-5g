@@ -1,0 +1,19 @@
+# S3 (load only): one cell cannot serve its two UEs; the other cell is empty. Does a load move help?
+# cal3 (5 Dec): at MCS 28 one cell serves 14 + 14 Mbit/s UL (85 % UL PRB) at rt >= 0.98, so a full cell at
+# MCS 28 is not possible at real time. Here DU1 has a lower capacity: noise at its receiver (-57 dBFS) gives
+# UL SNR about 14 dB and MCS about 13 (S5 pilot 5 Dec: SNR 13-16 dB -> MCS 11-14), still above the degradation
+# limit (10 dB). Hypothesis: DU1 then serves about 13 Mbit/s of the 24 offered.
+# Pilot 5 Dec 11:16 with UE2 at 15/19 dB path loss: the handover to DU1 failed (handoverFailure, UE2 lost);
+# handovers worked up to 5 dB target path loss (S1, S4). So UE2 stays near: DU1 0 dB, DU2 4 dB (as cal3).
+# Start: UE1 near DU1, UE2 near DU2. At 0 s UE2 moves near DU1 (DU2 4 dB weaker, the load rule limit
+# E2E_LOAD_MAX_GAP_DB 4): the coverage rule (3 dB), Set-1 (offset 3 dB) and Set-5 move UE2 to DU1 (mode none:
+# no move). 10 s: noise at DU1. 15 s: UE1 14 Mbit/s UL, UE2 10 Mbit/s UL for 90 s.
+# decide: the load rule may move UE2 to DU2 (no noise), checks the result after 6 s, undoes a bad move.
+# decide-base: no load rule. KPIs: UL total of both UEs, per UE throughput and UL buffer (ctrl.csv).
+init loss ue1 du2 10
+init loss ue2 du1 10
+0   loss ue2 du1 0;loss ue2 du2 4
+10  noise du1 -57
+15  traffic ue1 ul 14M 90
+15  traffic ue2 ul 10M 90
+110 end

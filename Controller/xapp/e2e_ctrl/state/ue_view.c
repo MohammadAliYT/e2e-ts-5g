@@ -58,10 +58,12 @@ static ue_view_win_t window_of(size_t di, ue_t const* u)
     w.ul_buf_kb = u->w_ul_buf_bytes_sum / u->w_n_mac / 1000.0;
     w.phr_db = u->w_phr_sum / u->w_n_mac;
   }
-  w.has_dl_retx = u->w_dl_prb > 0;
-  w.has_ul_retx = u->w_ul_prb > 0;
-  w.dl_retx_pct = w.has_dl_retx ? 100.0 * (double)u->w_dl_retx_prb / (double)u->w_dl_prb : 0.0;
-  w.ul_retx_pct = w.has_ul_retx ? 100.0 * (double)u->w_ul_retx_prb / (double)u->w_ul_prb : 0.0;
+  /* OAI total_rbs = first transmissions only (gNB_scheduler_ulsch.c:2544-2550): share = retx / (first + retx) */
+  uint64_t const dl_all = u->w_dl_prb + u->w_dl_retx_prb, ul_all = u->w_ul_prb + u->w_ul_retx_prb;
+  w.has_dl_retx = dl_all > 0;
+  w.has_ul_retx = ul_all > 0;
+  w.dl_retx_pct = w.has_dl_retx ? 100.0 * (double)u->w_dl_retx_prb / (double)dl_all : 0.0;
+  w.ul_retx_pct = w.has_ul_retx ? 100.0 * (double)u->w_ul_retx_prb / (double)ul_all : 0.0;
   w.has_q = u->w_n_q > 0;
   if (w.has_q) {
     w.dl_hol_ms = u->w_dl_hol_us_sum / u->w_n_q / 1000.0;

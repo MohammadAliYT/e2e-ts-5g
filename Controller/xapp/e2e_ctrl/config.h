@@ -115,6 +115,38 @@ enum { MAX_NB = 4 };
  * emergency is still handled by the CU fallback. */
 #define DEG_BLOCK_S_ENV "E2E_DEG_BLOCK_S"
 #define DEG_BLOCK_S_DEFAULT 300.0
+/* Load rule (S3). Start values from the calibration run cal3 (5 Dec, results/scenario/cal3-decide-base-*): one
+ * cell served 14 + 14 Mbit/s UL at 85 % UL PRB with UL buffer medians <= about 30 kB; a UE that is not served
+ * (S5 pilot, UL SNR < 10 dB) had 61-300 kB. Sources of the method: SON verification with undo (Nokia Bell Labs,
+ * IFIP CNSM 2016) and a target load check (Alhabo and Zhang, IEEE Access 2018). */
+#define LOAD_ENV "E2E_LOAD"                     /* 1 = load rule on (default), 0 = off (mode decide-base) */
+#define LOAD_DEFAULT 1
+/* 1 = the load rule moves (try, check, undo); 0 = it only reports the load problem (default). S3 pilot 5 Dec
+ * (results/scenario/s3-decide-20261205-113627): the move to the co-channel cell cut the UL total from 15.4 to
+ * 2.7 Mbit/s (both UEs MCS 0-2), the check found it and undid the move, but the return handover failed (no RAR
+ * from the full cell) and UE2 was lost. With the UL pre-test of 4 Dec (A - B up to -13 Mbit/s): no load moves
+ * to a co-channel cell. Mode mlb of tools/scenario.sh sets 1 to show this. */
+#define LOAD_MOVES_ENV "E2E_LOAD_MOVES"
+#define LOAD_MOVES_DEFAULT 0
+#define LOAD_BUF_KB_ENV "E2E_LOAD_BUF_KB"       /* UE not served: UL buffer median at least this (kB) */
+#define LOAD_BUF_KB_DEFAULT 50.0
+#define LOAD_WINDOWS_ENV "E2E_LOAD_WINDOWS"     /* condition true in this many windows in a row */
+#define LOAD_WINDOWS_DEFAULT 3
+#define LOAD_SRV_PRB_ENV "E2E_LOAD_SRV_PRB"     /* serving cell UL PRB median at least this (%): a load problem */
+#define LOAD_SRV_PRB_DEFAULT 70.0
+#define LOAD_TGT_PRB_ENV "E2E_LOAD_TGT_PRB"     /* target cell UL PRB median at most this (%) */
+#define LOAD_TGT_PRB_DEFAULT 50.0
+/* target at most this much weaker (DL RSRP, dB). After the move the coverage rule needs this gap more before
+ * it moves the UE back (a cell individual offset); keep gap + COV margin below the CU fallback margin (8 dB). */
+#define LOAD_MAX_GAP_DB_ENV "E2E_LOAD_MAX_GAP_DB"
+#define LOAD_MAX_GAP_DB_DEFAULT 4.0
+/* check after the move: windows on the new DU (> MED_WINDOWS, so the medians hold only windows after the move) */
+#define LOAD_VERIFY_S_ENV "E2E_LOAD_VERIFY_S"
+#define LOAD_VERIFY_S_DEFAULT 6.0
+#define LOAD_VERIFY_DROP_ENV "E2E_LOAD_VERIFY_DROP" /* undo if the UL total of all cells fell by more than this share */
+#define LOAD_VERIFY_DROP_DEFAULT 0.1
+#define LOAD_BLOCK_S_ENV "E2E_LOAD_BLOCK_S"     /* after an undo: no load move of this UE for this long (s) */
+#define LOAD_BLOCK_S_DEFAULT 300.0
 /* MeasurementReport rate per UE, measured on 3 Dec (written into the decision log header).
  * The CU configures one periodical measId per measObject (MESSAGES/asn1_msg.c:1254), report interval
  * 1024 ms (rrc_gNB.c:753): 2 reports per period that arrive in the same 1 s window. The 1 s tick sees at most

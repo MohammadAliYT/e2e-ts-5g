@@ -110,8 +110,11 @@ void csv_row_write(FILE* f, int64_t t_s, int64_t t_rel, size_t du_no, du_info_t 
   num(f, (double)u->w_ul_buf_bytes_max, mac, "%.0f");
   num(f, mac ? u->w_phr_sum / nm : NAN, mac, "%.1f");
   fprintf(f, ",%" PRIu64 ",%" PRIu64, u->w_dl_prb, u->w_ul_prb);
-  num(f, u->w_dl_prb > 0 ? 100.0 * (double)u->w_dl_retx_prb / (double)u->w_dl_prb : NAN, true, "%.1f");
-  num(f, u->w_ul_prb > 0 ? 100.0 * (double)u->w_ul_retx_prb / (double)u->w_ul_prb : NAN, true, "%.1f");
+  /* OAI counts total_rbs for first transmissions only (gNB_scheduler_ulsch.c:2544-2550, dlsch.c:1083/1177):
+   * retransmission share = retx / (first + retx) */
+  uint64_t const dl_all = u->w_dl_prb + u->w_dl_retx_prb, ul_all = u->w_ul_prb + u->w_ul_retx_prb;
+  num(f, dl_all > 0 ? 100.0 * (double)u->w_dl_retx_prb / (double)dl_all : NAN, true, "%.1f");
+  num(f, ul_all > 0 ? 100.0 * (double)u->w_ul_retx_prb / (double)ul_all : NAN, true, "%.1f");
   fprintf(f, ",%u,%u", u->w_dl_err, u->w_ul_err);
   fputc('\n', f);
 }

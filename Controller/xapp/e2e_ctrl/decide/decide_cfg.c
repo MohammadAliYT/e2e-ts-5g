@@ -45,9 +45,22 @@ bool decide_cfg_load(decide_cfg_t* c, decide_env_fn get, char* err, size_t err_l
   c->deg_windows = DEG_WINDOWS_DEFAULT;
   c->deg_max_gap_db = DEG_MAX_GAP_DB_DEFAULT;
   c->deg_block_s = DEG_BLOCK_S_DEFAULT;
+  c->load_on = LOAD_DEFAULT;
+  c->load_moves = LOAD_MOVES_DEFAULT;
+  c->load_buf_kb = LOAD_BUF_KB_DEFAULT;
+  c->load_windows = LOAD_WINDOWS_DEFAULT;
+  c->load_srv_prb = LOAD_SRV_PRB_DEFAULT;
+  c->load_tgt_prb = LOAD_TGT_PRB_DEFAULT;
+  c->load_max_gap_db = LOAD_MAX_GAP_DB_DEFAULT;
+  c->load_verify_s = LOAD_VERIFY_S_DEFAULT;
+  c->load_verify_drop = LOAD_VERIFY_DROP_DEFAULT;
+  c->load_block_s = LOAD_BLOCK_S_DEFAULT;
 
   double reports = c->cov_reports;
   double windows = c->deg_windows;
+  double load_on = c->load_on ? 1 : 0;
+  double load_moves = c->load_moves ? 1 : 0;
+  double load_windows = c->load_windows;
   bool const ok = read_num(get, COV_MARGIN_DB_ENV, 0, 30, false, &c->cov_margin_db, err, err_len)
                   && read_num(get, COV_MAX_AGE_S_ENV, 0.1, 10, false, &c->cov_max_age_s, err, err_len)
                   && read_num(get, COV_REPORTS_ENV, 1, 10, true, &reports, err, err_len)
@@ -56,9 +69,22 @@ bool decide_cfg_load(decide_cfg_t* c, decide_env_fn get, char* err, size_t err_l
                   && read_num(get, DEG_UL_SNR_DB_ENV, -10, 40, false, &c->deg_ul_snr_db, err, err_len)
                   && read_num(get, DEG_WINDOWS_ENV, 1, 10, true, &windows, err, err_len)
                   && read_num(get, DEG_MAX_GAP_DB_ENV, 0, 30, false, &c->deg_max_gap_db, err, err_len)
-                  && read_num(get, DEG_BLOCK_S_ENV, 0, 600, false, &c->deg_block_s, err, err_len);
+                  && read_num(get, DEG_BLOCK_S_ENV, 0, 600, false, &c->deg_block_s, err, err_len)
+                  && read_num(get, LOAD_ENV, 0, 1, true, &load_on, err, err_len)
+                  && read_num(get, LOAD_MOVES_ENV, 0, 1, true, &load_moves, err, err_len)
+                  && read_num(get, LOAD_BUF_KB_ENV, 1, 10000, false, &c->load_buf_kb, err, err_len)
+                  && read_num(get, LOAD_WINDOWS_ENV, 1, 10, true, &load_windows, err, err_len)
+                  && read_num(get, LOAD_SRV_PRB_ENV, 0, 100, false, &c->load_srv_prb, err, err_len)
+                  && read_num(get, LOAD_TGT_PRB_ENV, 0, 100, false, &c->load_tgt_prb, err, err_len)
+                  && read_num(get, LOAD_MAX_GAP_DB_ENV, 0, 30, false, &c->load_max_gap_db, err, err_len)
+                  && read_num(get, LOAD_VERIFY_S_ENV, 1, 60, false, &c->load_verify_s, err, err_len)
+                  && read_num(get, LOAD_VERIFY_DROP_ENV, 0, 1, false, &c->load_verify_drop, err, err_len)
+                  && read_num(get, LOAD_BLOCK_S_ENV, 0, 3600, false, &c->load_block_s, err, err_len);
   c->cov_reports = (unsigned)reports;
   c->deg_windows = (unsigned)windows;
+  c->load_on = load_on != 0;
+  c->load_moves = load_moves != 0;
+  c->load_windows = (unsigned)load_windows;
   return ok;
 }
 
@@ -66,7 +92,10 @@ void decide_cfg_print(decide_cfg_t const* c, char* out, size_t len)
 {
   snprintf(out, len,
            "cov_margin_db=%g cov_max_age_s=%g cov_reports=%u hold_s=%g fail_block_s=%g deg_ul_snr_db=%g deg_windows=%u "
-           "deg_max_gap_db=%g deg_block_s=%g",
+           "deg_max_gap_db=%g deg_block_s=%g load=%d load_moves=%d load_buf_kb=%g load_windows=%u load_srv_prb=%g "
+           "load_tgt_prb=%g load_max_gap_db=%g load_verify_s=%g load_verify_drop=%g load_block_s=%g",
            c->cov_margin_db, c->cov_max_age_s, c->cov_reports, c->hold_s, c->fail_block_s, c->deg_ul_snr_db,
-           c->deg_windows, c->deg_max_gap_db, c->deg_block_s);
+           c->deg_windows, c->deg_max_gap_db, c->deg_block_s, c->load_on ? 1 : 0, c->load_moves ? 1 : 0, c->load_buf_kb, c->load_windows,
+           c->load_srv_prb, c->load_tgt_prb, c->load_max_gap_db, c->load_verify_s, c->load_verify_drop,
+           c->load_block_s);
 }

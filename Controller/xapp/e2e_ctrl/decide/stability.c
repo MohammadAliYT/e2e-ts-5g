@@ -29,3 +29,12 @@ char const* stab_check(stab_mem_t const* m, decide_cfg_t const* cfg, ue_snap_t c
     return "target blocked after failed handover";
   return NULL;
 }
+
+char const* stab_check_undo(stab_mem_t const* m, ue_snap_t const* s, int target_di)
+{
+  if (s->ho_pending)
+    return "handover pending";
+  if (target_di == m->blocked_di && s->now_us < m->blocked_until_us)
+    return "target blocked after failed handover";
+  return NULL;
+}

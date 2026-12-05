@@ -47,7 +47,7 @@ void decision_log_open(decide_cfg_t const* cfg)
     perror(path);
     exit(EXIT_FAILURE);
   }
-  char line[200];
+  char line[512];
   decide_cfg_print(cfg, line, sizeof(line));
   fprintf(g_f, "# e2e_ctrl decision log\n# policy: %s\n# settings: %s\n# meas_rate_ref: %s\n", policy_name(), line,
           MEAS_RATE_REF);

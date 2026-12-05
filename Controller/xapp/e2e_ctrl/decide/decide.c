@@ -48,7 +48,7 @@ void decide_init(void)
     exit(EXIT_FAILURE);
   }
   decision_log_open(&g_cfg);
-  char line[200];
+  char line[512];
   decide_cfg_print(&g_cfg, line, sizeof(line));
   printf("[decide] on: policy %s; %s\n", policy_name(), line);
 }
@@ -110,7 +110,19 @@ void decide_window(ran_nodes_t const* ran, int64_t t_s, int64_t t_rel, int64_t n
     decision_row_t* r = &g_rows[g_n_rows++];
     snapshot_build(&r->snap, ran, v, now_us);
     r->dec = policy_decide(&g_cfg, &r->snap, &m->pol);
-    r->blocked_by = r->dec.action == DEC_MOVE ? stab_check(&m->stab, &g_cfg, &r->snap, r->dec.target_di) : NULL;
+    r->blocked_by = NULL;
+    if (r->dec.action == DEC_MOVE)
+      r->blocked_by = r->dec.cause == CAUSE_LOAD_UNDO ? stab_check_undo(&m->stab, &r->snap, r->dec.target_di)
+                                                     : stab_check(&m->stab, &g_cfg, &r->snap, r->dec.target_di);
+    /* R5: at most one move per target DU per window (the second UE waits; the target load then shows the first) */
+    if (r->dec.action == DEC_MOVE && r->blocked_by == NULL) {
+      for (size_t j = 0; j + 1 < g_n_rows; j++)
+        if (g_rows[j].dec.action == DEC_MOVE && g_rows[j].blocked_by == NULL
+            && g_rows[j].dec.target_di == r->dec.target_di) {
+          r->blocked_by = "one move per target DU per window";
+          break;
+        }
+    }
     r->sent = false;
     r->ho_state = act_outcome_str(st.outcome);
   }

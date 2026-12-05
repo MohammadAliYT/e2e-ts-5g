@@ -31,4 +31,8 @@ void stab_note_outcome(stab_mem_t* m, decide_cfg_t const* cfg, bool failed, int 
 /* NULL if a move of the UE to target_di is allowed at s->now_us, else the reason (no commas) */
 char const* stab_check(stab_mem_t const* m, decide_cfg_t const* cfg, ue_snap_t const* s, int target_di);
 
+/* As stab_check, but without the hold: for the undo of a load move, which goes back to the DU the UE came
+ * from a few seconds ago (the hold is the ping-pong guard; an undo is a planned single return). */
+char const* stab_check_undo(stab_mem_t const* m, ue_snap_t const* s, int target_di);
+
 #endif

@@ -10,7 +10,17 @@
  * report younger than cov_max_age_s). After this move the degraded DU is blocked as a target for
  * deg_block_s, also for the coverage rule: without the block the coverage rule moves the UE back at once,
  * because the degraded DU is still the stronger cell (its DL is fine).
- * Order: coverage first (losing the cell is the worst case), then degradation.
+ * Rule 3 = load (S3): move a UE that its cell does not serve (UL buffer median >= load_buf_kb in load_windows
+ * windows, UL radio fine, serving cell UL PRB >= load_srv_prb) to a neighbour that has room (UL PRB <=
+ * load_tgt_prb, no UE there with a full UL buffer) and is at most load_max_gap_db weaker. Then check the
+ * result (SON verification with undo): after load_verify_s on the new DU, move the UE back if it is still not
+ * served or if the UL total of all cells fell by more than load_verify_drop, and block load moves of this UE
+ * for load_block_s. Reason: on co-channel cells the interference after the move cannot be predicted from
+ * RSRP (UL pre-test 4 Dec: a load move cost up to 13 Mbit/s), only measured. While the UE stays on the new
+ * DU, the coverage rule needs the gap of the load move more before it moves the UE back (a cell individual
+ * offset); when the UE is idle, this offset ends.
+ * load_moves false (default): the rule only reports the load problem and stays (S3 pilot 5 Dec, config.h).
+ * Order: coverage first (losing the cell is the worst case), then degradation, then load.
  * The stability check (decide/stability.h) can still block the move.
  * Later a score-based policy can replace the rules behind the same interface (D12).
  */
@@ -23,7 +33,7 @@
 #include "decide/snapshot.h"
 
 typedef enum { DEC_STAY = 0, DEC_MOVE } dec_action_e;
-typedef enum { CAUSE_NONE = 0, CAUSE_COVERAGE, CAUSE_DEGRADATION } dec_cause_e;
+typedef enum { CAUSE_NONE = 0, CAUSE_COVERAGE, CAUSE_DEGRADATION, CAUSE_LOAD, CAUSE_LOAD_UNDO } dec_cause_e;
 
 typedef struct {
   dec_action_e action;
@@ -46,6 +56,18 @@ typedef struct {
   /* the DU left by the last degradation move, blocked as a target until deg_block_until_us (-1 = none) */
   int deg_block_di;
   int64_t deg_block_until_us;
+  /* load rule (S3): windows in a row with the condition true, for cand DU load_cand_di */
+  unsigned load_n;
+  int load_cand_di;
+  /* the last load move: from DU, to DU (-1 = none), its RSRP gap, the UL total of all cells before it,
+   * time of the decision, arrived on the new DU, result checked and kept */
+  int load_from_di, load_to_di;
+  double load_gap_db;
+  double load_total_before;
+  int64_t load_t_us;
+  bool load_arrived, load_verified;
+  bool load_undo;              /* the check failed: move back (repeated until the UE is back) */
+  int64_t load_block_until_us; /* no load move of this UE before this time (after an undo) */
 } policy_mem_t;
 
 void policy_mem_init(policy_mem_t* m);

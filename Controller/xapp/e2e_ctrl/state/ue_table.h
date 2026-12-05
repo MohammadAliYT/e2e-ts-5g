@@ -52,7 +52,7 @@ typedef struct {
    * PHR: power headroom in dB (gNB_scheduler_ulsch.c). Sums over the MAC reports of the window. */
   double w_ul_buf_bytes_sum, w_phr_sum;
   uint32_t w_ul_buf_bytes_max;
-  /* HARQ: PRBs and PRBs of retransmissions, HARQ errors (failed after the last round), in this window */
+  /* HARQ: PRBs of first transmissions, PRBs of retransmissions, HARQ errors (failed after the last round), in this window */
   uint64_t w_dl_prb, w_ul_prb, w_dl_retx_prb, w_ul_retx_prb;
   uint32_t w_dl_err, w_ul_err;
 
