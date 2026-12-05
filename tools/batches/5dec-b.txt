@@ -1,0 +1,13 @@
+# Batch of 5 Dec, part b (restart at about 12:50 without S3: S3 at -57 dBFS noise gave rt < 0.98 in 5 of 7 decide runs). N = 5 valid runs per mode, at most 2 extra runs for invalid ones.
+# Columns: scenario, valid runs per mode, extra runs per mode, modes.
+# S3 first (decide = load problem reported, no move; mlb = load move with check and undo; decide-base = no load
+# rule), then S5 and S6 without the new rules in decide (decide-base and baselines), then all A3 baselines
+# again (option a: one runner version for the whole table). decide for S1, S2, S4, S4b, S5, S6 follows.
+# Time estimate (runs x (about 50 s lab start + timeline)): s3 ~80 min, s5 ~60, s6 ~50, s4b ~45, s4 ~45,
+# s1 ~55, s2 ~20 = about 6 h, plus repeats of invalid runs.
+s5   5 2 decide-base set1 set5 none
+s6   5 2 decide-base set1 set5 none
+s4b  5 2 set1 set5 none
+s4   5 2 set1 set5 none
+s1   5 2 set1 set5 none
+s2   5 2 set1 set5
