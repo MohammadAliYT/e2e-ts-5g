@@ -11,3 +11,6 @@ tools/cfgcheck
 tools/rfsim-hub/rfsim-hub
 /docs
 CLAUDE.md
+# local files, not part of the repo
+/log.txt
+/.claude/settings.json
