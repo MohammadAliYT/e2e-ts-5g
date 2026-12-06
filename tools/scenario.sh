@@ -163,8 +163,12 @@ irtt_setup() {
   fi
   ip netns exec "$irtt_ns" ip route replace "$DN_IP/32" dev "$IRTT" || irtt_err="route to $DN_IP in $irtt_ns failed"
 }
-# The client stops sending at the timeline end and then waits for late replies (3 x the largest RTT, 4 s if no reply,
-# irtt-client(1) --wait). Wait at most 20 s more, then stop it with SIGINT (one SIGINT: exit 0 and irtt.json, tested 6 Dec).
+# The client stops sending at the timeline end and then waits 3 s for late replies (--wait=3s). Not the default
+# "3x4s" (3 x the largest RTT): after a radio link failure the RTT reaches 7-11 s and the wait 20-23 s (6 Dec).
+# A signal in this wait makes irtt 0.9.0 exit 1 without irtt.json (client.go wait() returns ctx.Err(),
+# irtt_client.go runClientCLI calls exitOnError before writeResultJSON). A reply later than 3 s counts as lost,
+# and tools/irtt-summary.py counts lost packets as misses, so the result does not change.
+# Wait at most 20 s, then stop the client with SIGINT (only a stop in the send phase still writes irtt.json).
 irtt_end() {
   local i rc
   if [[ -n $ipid ]]; then
@@ -254,8 +258,8 @@ run_one() { # <mode> <run number>
     t0=$(now)
     tend=""   # planned timeline end (epoch s): the rt check uses only hub rt lines up to this time
     if [[ -n $IRTT && -z $irtt_err ]]; then
-      # sends from now to the timeline end; then irtt waits 3 x the largest RTT (4 s if no reply came) for late replies
-      ip netns exec "$irtt_ns" irtt client -i 10ms -d "${scen_end}s" -l 227 -q -o "$run/irtt.json" "$DN_IP:$IRTT_PORT" \
+      # sends from now to the timeline end; then irtt waits 3 s for late replies (see irtt_end)
+      ip netns exec "$irtt_ns" irtt client -i 10ms -d "${scen_end}s" --wait=3s -l 227 -q -o "$run/irtt.json" "$DN_IP:$IRTT_PORT" \
         >"$run/irtt.txt" 2>&1 &
       ipid=$!
     fi
