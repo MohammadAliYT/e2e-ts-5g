@@ -1,6 +1,6 @@
 # RAN traffic steering: controller and baselines, results of 5–6 Dec 2026
 
-Status: 6 Dec 2026. The URLLC (ultra-reliable low-latency communication) part with irtt (batch 6dec-irtt) is open (section 8).
+Status: 6 Dec 2026, 16:00. Section 8 has the URLLC (ultra-reliable low-latency communication) results with irtt (batch 6dec-irtt).
 Abbreviations: UE = user equipment, DU = distributed unit, CU = central unit, UL/DL = uplink/downlink, SNR = signal-to-noise ratio, RLC = radio link control, RLF = radio link failure, HO = handover, rt = real-time factor of the RFsim hub.
 
 ## 1. Data set
@@ -164,6 +164,31 @@ All other groups have 0 in all classes (s1 decide, s1 set5, s2 set1, s3 decide, 
 - The controller decides once per second (D13). It is slower than A3 but has the same or a shorter gap in S1.
 - HO execution in OAI can fail (S5 `decide-base`: RAR at the target; S4 `decide`: RLC). These failures count in the statistics.
 
-## 8. Open
+## 8. URLLC flow of UE2 (irtt, batch 6dec-irtt)
 
-- Batch 6dec-irtt (`tools/batches/6dec-irtt.txt`, `IRTT=ue2`): URLLC KPIs of D6 (5QI 82 deadline-miss ratio, 99th-percentile one-way delay) for S1 (all 4 modes ×5), S4b (`decide` ×5, baselines ×2), S2 (`decide` ×5). Results go into a new section here.
+Data: batch `tools/batches/6dec-irtt.txt` (6 Dec, 12:21–14:55, `IRTT=ue2`) and 5 single runs (6 Dec, 15:09–15:29). Build 833ca4d (rt rule of item 27, irtt in the runner); the S1 none run of 15:09 and the S4b set1 runs of 15:16–15:29 use the fix `--wait=3s` (next point).
+- Flow: irtt from UE2 to the DN, 227-byte payload every 10 ms in both directions on port 2112, the 5QI 82 flow of D2 (CU: "UE 2: created new DRB 2 for QFI 2 (5QI 82)"). It runs during the whole timeline: about 17 000 packets per S1 run, 13 000 per S4b run, 7 500 per S2 run.
+- Miss = lost packet or one-way delay > 9 ms (the RAN part of the 10 ms PDB of 5QI 82; `tools/irtt-summary.py`). p99 = 99th percentile of the one-way delay of all sent packets ("lost" when more than 1 % of the packets are lost).
+- Pooled per scenario and mode over the valid runs (read-only script `irtt_pool.py`, scratchpad of 6 Dec).
+
+| Scenario / mode | Valid runs with irtt | Packets | Lost | UL miss | UL p99 | DL miss | DL p99 |
+|---|---|---|---|---|---|---|---|
+| S1 decide | 5 | 84 928 | 0 % | 14.2 % | 16.7 ms | 0.3 % | 5.3 ms |
+| S1 set1 | 5 | 84 893 | 0 % | 13.2 % | 16.6 ms | 0.4 % | 5.4 ms |
+| S1 set5 | 5 | 84 909 | 0.21 % | 17.3 % | 145.3 ms | 2.7 % | 95.9 ms |
+| S1 none | 5 | 84 920 | 2.61 % | 23.7 % | lost | 8.6 % | lost |
+| S4b decide | 5 | 64 854 | 0 % | 9.9 % | 21.5 ms | 1.1 % | 10.5 ms |
+| S4b set1 + set5 + none | 2 (14 runs, see below) | 181 656 | 34.43 % | 44.2 % | lost | 35.4 % | lost |
+| S2 decide | 6 | 44 952 | 0 % | 11.5 % | 22.1 ms | 0.3 % | 5.3 ms |
+
+- S1: the controller and Set-1 give the same URLLC result. Set-5 (23 handovers per walk) loses packets and raises the UL p99 from about 17 ms to 145 ms. B0 (RLF and re-establishment) loses 2.6 % of the packets.
+- S4b: the controller moves UE2 before its UL breaks and keeps the flow (0 lost). In all baselines UE2 is lost and about one third of the packets are lost.
+- In all modes 10–14 % of the UL packets miss 9 ms, also without a handover (S2: 11.5 %). This is the UL delay limit of the lab (W12, 3 Dec: 81.4 % within 9 ms in idle UL), not an effect of the steering. The DL meets 9 ms for ≥ 99 % of the packets when no handover fails.
+
+S4b baselines with irtt and the rt limit (D11):
+- Only 2 of the 14 baseline runs with irtt are valid (rt_min of the 14 runs 0.956–0.981, mean 0.976). Without irtt the same runs are valid: 17 of 18 (5 Dec and 6 Dec, rt_min 0.979–0.986, mean 0.984).
+- Check of 6 Dec, S4b set1 alternately without and with irtt: 0.985 / 0.972 / 0.986 / 0.981. So the irtt flow lowers the rt in S4b by about 0.008. In S1 and S2 (no UL load) the rt does not change.
+- Cause: not known. More UL HARQ work at DU2 is ruled out (UE2 UL HARQ errors per run 372–747 with irtt, 342–768 without, `ctrl.csv` `ul_harq_err`). Hypothesis: the per-packet work of the 100 packets/s flow in UE2, DU2 or the hub; check: CPU per process (`pidstat -u 1`) in one S4b run with and one without irtt.
+- Handling: the radio KPIs of the S4b baselines come from the valid runs without irtt (section 3). The URLLC values of the S4b baselines come from all 14 irtt runs and are indicative only (rt below the D11 limit). The result is the same in each run: 34.3–34.6 % lost, also in the 2 valid runs.
+
+irtt end wait (runner fix of 6 Dec): in 2 S1 none runs of the batch the irtt result was missing. After an RLF the RTT reached 7–11 s, so the default end wait of irtt ("3x4s" = 3 × the largest RTT) was 20.5–23 s. The runner stopped the client after 20 s with SIGINT, and in this wait phase irtt 0.9.0 exits with code 1 and writes no JSON (`client.go` `wait()` returns the context error; `irtt_client.go` `runClientCLI` calls `exitOnError` before `writeResultJSON`). Fix: `--wait=3s` (a fixed wait). A reply later than 3 s counts as lost, which is a miss anyway, so the values do not change. Test: S1 none run of 15:09, valid, irtt.json written, "wait 3s".
