@@ -1,0 +1,13 @@
+# Batch of 6 Dec: the controller (decide = all rules on, final build of 5 Dec 11:41) at N = 5 valid runs per scenario,
+# to compare with the baselines of batch 5dec-b and the S5 fill run (5 Dec evening). Start with a fresh core
+# (tools/lab-down.sh all before), because on 5 Dec the rt fell below 0.98 after 33 h of core uptime (hypothesis).
+# S5 and S6 first: they also give decide vs decide-base (does the load rule / extra telemetry change anything?).
+# Up to 4 extra runs per mode (neighbour misses and rt < 0.98 cost 2-3 runs per mode on 5 Dec).
+# Time estimate (5 Dec, per run incl. lab start): s5 ~3.0 min, s6 ~2.4, s4b ~3.1, s4 ~2.9, s1 ~3.7, s2 ~2.0
+# -> about 6 x 5-7 runs = 1.5-2 h.
+s5   5 4 decide
+s6   5 4 decide
+s4b  5 4 decide
+s4   5 4 decide
+s1   5 4 decide
+s2   5 4 decide

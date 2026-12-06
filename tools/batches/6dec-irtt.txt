@@ -1,0 +1,13 @@
+# Batch 6dec-irtt: irtt on UE2 (the 5QI 82 flow, test plan D2; cu.out "UE 2: created new DRB 2 for QFI 2 (5QI 82)")
+# during the whole timeline. Start with IRTT=ue2 (see the start line below). Decided by Ali on 6 Dec:
+#   S1 all 4 modes x 5 (also a regression check of S1 with the rt window of test plan item 27),
+#   S4b controller x 5 and the baselines x 2 (UE2 is the UE under UL noise in S4b), S2 controller x 5 (optional).
+# Time estimate (5 Dec, per run incl. lab start): s1 ~3.7 min, s4b ~3.1, s2 ~2.0; irtt adds at most a few s per run.
+# 5 Dec tried/valid: s1 21/20, s4b 21/20, s2 decide 5/5 -> about 21 + 12 + 5 runs = 2.0-2.4 h.
+# Start (core must run: tools/lab-up.sh once before):
+#   cd ~/e2e-ts-5g && sudo -v && (sudo setsid nohup env IRTT=ue2 tools/batch.sh tools/batches/6dec-irtt.txt \
+#     > ~/batch-6dec-irtt.log 2>&1 < /dev/null &)
+s1   5 3 decide set1 set5 none
+s4b  5 3 decide
+s4b  2 2 set1 set5 none
+s2   5 3 decide

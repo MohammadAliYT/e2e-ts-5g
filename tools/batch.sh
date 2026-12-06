@@ -22,7 +22,8 @@ while read -r scen runs retry modes; do
   i=$((i + 1))
   echo "[batch] $(date '+%T') line $i of $n: $scen, RUNS=$runs MAX_RETRY=$retry MODES=\"$modes\""
   MODES="$modes" RUNS="$runs" MAX_RETRY="$retry" "$root/tools/scenario.sh" "$scen" </dev/null
-  echo "[batch] $(date '+%T') line $i of $n: $scen ended (exit $?)"
+  rc=$? # save it here: the $(date) in the next line would reset $?
+  echo "[batch] $(date '+%T') line $i of $n: $scen ended (exit $rc)"
 done < <(sed 's/#.*//' "$plan" | awk 'NF >= 4')
 "$root/tools/lab-down.sh" >/dev/null 2>&1
 echo "[batch] $(date '+%F %T') done"

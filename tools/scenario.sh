@@ -18,13 +18,22 @@
 #   RUNS      valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY extra runs
 #             per mode (default 2).
 #   SETTLE_S  seconds from the neighbour check to the timeline start (default 10)
+#   IRTT      ue1 or ue2: irtt flow of this UE to the DN during the whole timeline (default off). Same flow as
+#             tools/urllc.sh: 227-byte payload every 10 ms to $DN_IP:2112, the 5QI 82 flow of UE2 (test plan D2).
+#             The ping already gives each UE UL data, so the flow does not change the input of the UL rules
+#             (collect/rlc.c add_report: each RLC report counts as UL time). Result in the run folder: irtt.json,
+#             irtt.txt (tools/irtt-summary.py: UL/DL one-way delay, share within 9 ms, lost packets = misses).
+#             summary.csv does not change. With an irtt failure the run stays valid; irtt.txt shows the error.
 # Scenario file: see tools/scenarios/s1.txt. A timeline line can also start traffic:
 #   "<time s> traffic <ue1|ue2> <dl|ul> <rate> <seconds>" runs tools/traffic.sh in the background
 #   (output in traffic.txt). Traffic still running at the end of the timeline is stopped.
 # Checks per run (the run is valid only if all checks pass):
 #   lab start (both UEs have an IP address), start state (UE1 on DU1, UE2 on DU2),
 #   both UEs report their neighbour cell within 20 s (not in mode none: no measurement config),
-#   hub real-time factor >= 0.98 in the timeline window (test plan D11).
+#   hub real-time factor >= 0.98 in the timeline window (test plan D11). The hub writes one rt line at the end
+#   of each 10 s interval (tools/rfsim-hub/rfsim-hub.cpp, "rt %.3f"). Only lines written at or before the
+#   timeline end (t0 + the time of the "end" line) count, so the stop of the run is not checked (test plan
+#   item 27, 6 Dec). rt.txt keeps all lines up to the stop; rt_min is from the counted lines only.
 #   Recorded too: neigh_s = seconds until both UEs reported their neighbour; cu_fallbacks = handovers that
 #   the CU started by itself in mode decide (oai-cu-a3-report-only.patch: "A3: ...: fallback, ..." lines and
 #   the "fallback <n>" counts of the 10 s summary lines). In mode decide it must be 0: the controller decides.
@@ -40,7 +49,8 @@
 #   UE's traffic: without traffic the UE detects no radio link failure from RLC retransmissions (hypothesis,
 #   B0 run of 3 Dec: UE1 stayed on DU1 at 10 dB with 0 drops).
 # Result: results/scenario/<name>-<mode>-<time>/ (settings.txt with the git hash, the scenario file,
-#   lab-up.log, timeline.log, ping1.txt, ping2.txt, ctrl.csv, ctrl_decide.csv, ctrl.log, rt.txt, cu.out, hub.out, ue1.log, ue2.log)
+#   lab-up.log, timeline.log, ping1.txt, ping2.txt, ctrl.csv, ctrl_decide.csv, ctrl.log, rt.txt, cu.out, hub.out, ue1.log, ue2.log;
+#   with IRTT also irtt.json, irtt.txt)
 #   and one line per run in results/scenario/summary.csv.
 set -uo pipefail
 export LC_ALL=C
@@ -54,6 +64,8 @@ RUNS=${RUNS:-1}
 MAX_RETRY=${MAX_RETRY:-2}
 last_valid=no   # set by run_one
 SETTLE_S=${SETTLE_S:-10}
+IRTT=${IRTT:-}
+IRTT_PORT=2112
 RT_MIN=0.98
 user=${SUDO_USER:-root}
 out="$root/results/scenario"
@@ -65,6 +77,10 @@ ctrl_pid=""
 [[ $EUID -eq 0 ]] || { echo "start the script with sudo (see usage)"; exit 1; }
 [[ -f $scen ]] || { echo "no scenario file: $scen"; exit 1; }
 [[ -x $ctrl ]] || { echo "controller not built: $ctrl"; exit 1; }
+[[ -z $IRTT || $IRTT == ue1 || $IRTT == ue2 ]] || { echo "IRTT must be ue1, ue2 or empty"; exit 1; }
+scen_end=$(sed 's/#.*//' "$scen" | awk '$2 == "end" { print $1 }' | tail -1)
+[[ -z $IRTT || -n $scen_end ]] || { echo "IRTT needs an \"end\" line in $scen (irtt duration)"; exit 1; }
+[[ -z $IRTT ]] || command -v irtt >/dev/null || { echo "IRTT set, but irtt is not installed"; exit 1; }
 ss -HlnS | grep -q ':38412' || { echo "core not running - start the lab once with tools/lab-up.sh first"; exit 1; }
 for m in $MODES; do
   case $m in decide | decide-base | mlb | set1 | set5 | none) ;; *) echo "unknown mode: $m (decide, decide-base, mlb, set1, set5, none)"; exit 1 ;; esac
@@ -118,7 +134,9 @@ stop_ctrl() {
   fi
   wait "$ctrl_pid" 2>/dev/null
   ctrl_pid=""; }
+ipid=""; irtt_err=""; irtt_ns=""   # irtt client PID of the current run (global: the exit trap stops it)
 cleanup() {
+  [[ -n $ipid ]] && kill -INT "$ipid" 2>/dev/null
   stop_ctrl
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   chown -R "$user": "$out" 2>/dev/null; }
@@ -131,6 +149,38 @@ head="time,scenario,mode,run,valid,why,rt_min,ue1_ho,ue2_ho,ue1_drops,ue2_drops,
 [[ -f $sum ]] || echo "$head" >"$sum"
 first_line=$(($(nlines "$sum") + 1))
 
+# irtt (IRTT set), as tools/urllc.sh: the server runs in the DN namespace on port 2112 with option -i 0 (else
+# irtt refuses a 10 ms interval); it is started once and stays up. The UE namespaces have no route to the DN
+# (the ping uses -I), so set a host route; a lab start makes the UE interface again, so set it on each run.
+irtt_setup() {
+  local v=UE${IRTT#ue}_NS
+  irtt_ns=${!v}
+  if ! ip netns exec "$DN_NS" ss -Hlun "sport = :$IRTT_PORT" | grep -q .; then
+    ip netns exec "$DN_NS" setsid nohup irtt server -b "$DN_IP:$IRTT_PORT" -i 0 >"$out/irtt-server.log" 2>&1 </dev/null &
+    sleep 1
+    ip netns exec "$DN_NS" ss -Hlun "sport = :$IRTT_PORT" | grep -q . ||
+      { irtt_err="irtt server did not start, see $out/irtt-server.log"; return; }
+  fi
+  ip netns exec "$irtt_ns" ip route replace "$DN_IP/32" dev "$IRTT" || irtt_err="route to $DN_IP in $irtt_ns failed"
+}
+# The client stops sending at the timeline end and then waits for late replies (3 x the largest RTT, 4 s if no reply,
+# irtt-client(1) --wait). Wait at most 20 s more, then stop it with SIGINT (one SIGINT: exit 0 and irtt.json, tested 6 Dec).
+irtt_end() {
+  local i rc
+  if [[ -n $ipid ]]; then
+    for ((i = 0; i < 20; i++)); do kill -0 "$ipid" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$ipid" 2>/dev/null; then
+      irtt_err="irtt client stopped by the runner"; kill -INT "$ipid"; sleep 2; kill -KILL "$ipid" 2>/dev/null
+    fi
+    wait "$ipid"; rc=$?
+    ipid=""
+    [[ $rc -eq 0 ]] || irtt_err="${irtt_err:+$irtt_err; }irtt client exit $rc"
+    [[ -s $run/irtt.json ]] && python3 -I "$root/tools/irtt-summary.py" "$run/irtt.json" >>"$run/irtt.txt" 2>&1
+    [[ -s $run/irtt.json ]] || irtt_err="${irtt_err:+$irtt_err; }no irtt.json"
+  fi
+  [[ -n $irtt_err ]] && echo "irtt error: $irtt_err" >>"$run/irtt.txt"
+}
+
 run_one() { # <mode> <run number>
   local mode=$1 k=$2 a3=$1 run valid=yes why="" rt_min="" result="-" u0=() h=() d=() e=()
   local ps pe p1=() p5=() hub0 cu0 fb=- nw=- t0 t dl cmd i sent=0 conf=0 envs ns pp=() lo=() gp=() tp=() parts hubc p tu td tr ts
@@ -139,7 +189,7 @@ run_one() { # <mode> <run number>
   mkdir -p "$run"
   cp "$scen" "$run/"
   {
-    echo "scenario=$name mode=$mode run=$k A3_MODE=$a3 SETTLE_S=$SETTLE_S HUB_INIT='$init'"
+    echo "scenario=$name mode=$mode run=$k A3_MODE=$a3 SETTLE_S=$SETTLE_S HUB_INIT='$init' IRTT=${IRTT:-off}"
     # git as the user: git refuses a repository of another owner (safe.directory)
     echo "git $(sudo -u "$user" git -C "$root" rev-parse --short HEAD)$(sudo -u "$user" git -C "$root" diff --quiet HEAD || echo ' + uncommitted changes')"
   } >"$run/settings.txt"
@@ -192,6 +242,8 @@ run_one() { # <mode> <run number>
     for u in 1 2; do u0[u]=$(($(nlines "$(ue_log "$u")") + 1)); done
     hub0=$(($(nlines "$hub_out") + 1))
     cu0=$(($(nlines "$root/results/lab/cu.out") + 1))
+    ipid=""; irtt_err=""
+    [[ -n $IRTT ]] && irtt_setup
     ps=$(now)
     for u in 1 2; do
       ns=UE${u}_NS
@@ -200,12 +252,19 @@ run_one() { # <mode> <run number>
     done
     sleep 1
     t0=$(now)
+    tend=""   # planned timeline end (epoch s): the rt check uses only hub rt lines up to this time
+    if [[ -n $IRTT && -z $irtt_err ]]; then
+      # sends from now to the timeline end; then irtt waits 3 x the largest RTT (4 s if no reply came) for late replies
+      ip netns exec "$irtt_ns" irtt client -i 10ms -d "${scen_end}s" -l 227 -q -o "$run/irtt.json" "$DN_IP:$IRTT_PORT" \
+        >"$run/irtt.txt" 2>&1 &
+      ipid=$!
+    fi
     while read -r t cmd; do
       # brackets: without them awk reads "d > 0" as output redirection to a file "0" (3 Dec 2026)
       dl=$(awk -v a="$t0" -v t="$t" -v n="$(now)" 'BEGIN { d = a + t - n; printf "%.3f", (d > 0 ? d : 0) }')
       [[ $dl =~ ^[0-9]+\.[0-9]+$ ]] || { valid=no; why="timeline timing failed (delay '$dl')"; break; }
       sleep "$dl"
-      [[ $cmd == end ]] && break
+      [[ $cmd == end ]] && { tend=$(awk -v a="$t0" -v t="$t" 'BEGIN { printf "%.3f", a + t }'); break; }
       # traffic lines start tools/traffic.sh; all hub commands of this time go in one connection (nc -q 1 waits 1 s)
       hubc=""
       IFS=';' read -r -a parts <<<"$cmd"
@@ -233,6 +292,7 @@ run_one() { # <mode> <run number>
       done
       for p in "${tp[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
     fi
+    [[ -n $IRTT ]] && irtt_end
     for u in 1 2; do
       pe=$(now)
       kill -INT "${pp[u]}" 2>/dev/null; wait "${pp[u]}" 2>/dev/null   # SIGINT: ping prints its summary
@@ -249,7 +309,12 @@ run_one() { # <mode> <run number>
       /a3-report-only\] UE [0-9]+ periodical checks/ && match($0, /fallback [0-9]+/) { n += substr($0, RSTART + 9, RLENGTH - 9) }
       END { print n + 0 }')
     tail -n +"$hub0" "$hub_out" | grep '\[hub\] rt' >"$run/rt.txt"
-    rt_min=$(awk '{ print $4 }' "$run/rt.txt" | sort -n | head -1)
+    [[ -n $tend ]] || tend=$(now)   # no "end" line: the timeline ended after its last command
+    # hub time stamps are local HH:MM:SS.mmm: compare them as seconds of the day with tend (a run can pass midnight)
+    tsod=$(awk -v e="$tend" -v m="$(date -d "$(date -d "@${tend%.*}" +%F) 00:00" +%s)" 'BEGIN { printf "%.3f", e - m }')
+    rt_min=$(awk -v e="$tsod" '{ split($1, c, ":"); d = c[1] * 3600 + c[2] * 60 + c[3] - e
+      if (d > 43200) d -= 86400; else if (d < -43200) d += 86400
+      if (d <= 0) print $4 }' "$run/rt.txt" | sort -n | head -1)
     if [[ -z $rt_min ]]; then valid=no; why="no hub rt line in the timeline window"
     elif ! awk -v r="$rt_min" -v m="$RT_MIN" 'BEGIN { exit !(r >= m) }'; then valid=no; why="rt $rt_min < $RT_MIN"
     fi
@@ -270,6 +335,7 @@ run_one() { # <mode> <run number>
   cp "$root/results/lab/cu.out" "$hub_out" "$(ue_log 1)" "$(ue_log 2)" "$run/" 2>/dev/null
   echo "$(date -Is),$name,$mode,$k,$valid,\"${why}\",${rt_min:--},${h[1]:--},${h[2]:--},${d[1]:--},${d[2]:--},${lo[1]:--},${lo[2]:--},${gp[1]:--},${gp[2]:--},${p1[1]:--},${p1[2]:--},${p5[1]:--},${p5[2]:--},${e[1]:--},${e[2]:--},$sent,$conf,$fb,$nw,$result,$(basename "$run")" >>"$sum"
   echo "   valid $valid ${why:+($why)} | rt_min ${rt_min:--} | handovers ue1 ${h[1]:--} ue2 ${h[2]:--} | drops ue1 ${d[1]:--} ue2 ${d[2]:--} | ping loss ue1 ${lo[1]:--}% ue2 ${lo[2]:--}% | gap ue1 ${gp[1]:--} s ue2 ${gp[2]:--} s | ping-pong 1 s ue1 ${p1[1]:--} ue2 ${p1[2]:--}, 5 s ue1 ${p5[1]:--} ue2 ${p5[2]:--} | end ue1 ${e[1]:--} ue2 ${e[2]:--} | controller sent $sent confirmed $conf | CU fallbacks $fb | neighbours after ${nw} s | $result"
+  [[ -n $IRTT && -f $run/irtt.txt ]] && echo "   irtt $IRTT: $(grep -E '^(UL|DL):|^irtt error' "$run/irtt.txt" | tr '\n' ' ')"
   stop_ctrl
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   last_valid=$valid
