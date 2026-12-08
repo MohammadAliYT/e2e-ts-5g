@@ -67,15 +67,49 @@ m_n4_start() {
 # --- Traffic ----------------------------------------------------------------------------------------------
 # Each flow runs at most <seconds> + 30 s (tools/core-precheck.sh: without a downlink, iperf3 waited about
 # 2 min). Without --foreground, timeout also stops the children of the command (man timeout).
-# m_robot <seconds> <output file>; m_camera <dl|ul> <rate> <seconds> <output file>. PIDs: M_ROB_PID, M_CAM_PID.
-m_robot() {
-  timeout -k 5 $(($1 + 30)) "$root/tools/urllc.sh" ue2 "$1" >"$2" 2>&1 & M_ROB_PID=$!; M_PIDS+=($!)
+# m_robot <seconds> <output file>; m_probe <seconds> <output file>; m_camera <dl|ul> <rate> <seconds> <output file>.
+# PIDs: M_ROB_PID, M_PRB_PID, M_CAM_PID.
+#
+# Robot and probe: irtt from UE2 (Stage 5, decided by Ali on 8 Dec: the runner starts irtt itself, without -q, so
+# that the controller input and the KPIs come from the same packets; tools/urllc.sh does not change).
+#   Robot: to $DN_IP:2112, 227-byte payload every 10 ms (as tools/urllc.sh:6, the 5QI 82 flow).
+#   Probe: to $DN_IP:2113, 227-byte payload every 100 ms. No flow rule and no TI filter has port 2113, so the probe
+#     always goes through PSA-A (default PDR). Input of rule C4: delay of PSA-A while the robot is on PSA-B.
+# Files, with <p> = <output file> without the extension "-irtt.txt" (for example <run>/robot):
+#   <p>-live.txt   irtt output, one line per reply "seq=<n> rtt=<d> rd=<DL one-way> sd=<UL one-way> ipdv=<d>"
+#                  (format "seq=%d rtt=%s%s%s ipdv=%s%s" in irtt 0.9.0; seen on 8 Dec). No line for a lost packet.
+#   <p>-irtt.json  irtt JSON result (input of tools/irtt-summary.py, m_kpi_robot, m_gap)
+#   <output file>  "result: <json>" or "irtt failed ...", the form of tools/urllc.sh (read by m_kpi_robot, V8)
+# --wait=3s: as tools/scenario.sh:173-178 (a signal in the default wait makes irtt 0.9.0 exit without a JSON).
+# One-way delays are correct: client and server use the same host clock.
+m_robot() { _m_irtt "$UE2_NS" ue2 2112 10ms "$1" "$2" & M_ROB_PID=$!; M_PIDS+=($!); }
+m_probe() { _m_irtt "$UE2_NS" ue2 2113 100ms "$1" "$2" & M_PRB_PID=$!; M_PIDS+=($!); }
+_m_irtt() { # <UE namespace> <UE device> <DN port> <interval> <seconds> <output file>
+  local p=${6%-irtt.txt} rc
+  {
+    m_irtt_server "$3" || { echo "irtt failed: server on port $3 did not start"; return 1; }
+    # the UE namespaces have no route to the DN (tools/urllc.sh:12-13)
+    ip netns exec "$1" ip route replace "$DN_IP/32" dev "$2" || { echo "irtt failed: route to $DN_IP in $1"; return 1; }
+    echo "# $(date -Is) irtt $2 -> $DN_IP:$3 every $4 for $5 s, 227 bytes"
+    timeout -k 5 $(($5 + 30)) ip netns exec "$1" irtt client -i "$4" -d "${5}s" --wait=3s -l 227 \
+      -o "$p-irtt.json" "$DN_IP:$3" >"$p-live.txt" 2>&1
+    rc=$?
+    if [[ $rc -eq 0 && -s $p-irtt.json ]]; then echo "result: $p-irtt.json"; else echo "irtt failed (exit $rc)"; fi
+  } >"$6" 2>&1
+}
+# irtt server in the DN namespace on <port>, started once; it stays up for the next run (as tools/urllc.sh:31-37).
+# Option -i 0: else the server refuses a 10 ms interval (tools/urllc.sh:8).
+m_irtt_server() {
+  ip netns exec "$DN_NS" ss -Hlun "sport = :$1" | grep -q . && return 0
+  ip netns exec "$DN_NS" setsid nohup irtt server -b "$DN_IP:$1" -i 0 >"$root/results/core-exp/irtt-server-$1.log" 2>&1 </dev/null &
+  sleep 1
+  ip netns exec "$DN_NS" ss -Hlun "sport = :$1" | grep -q .
 }
 m_camera() {
   timeout -k 5 $(($3 + 30)) "$root/tools/traffic.sh" ue1 "$1" "$2" "$3" >"$4" 2>&1 & M_CAM_PID=$!; M_PIDS+=($!)
 }
-# wait for the two flows (the exact PIDs, never a plain "wait": the sampler and tcpdump run until the trap)
-m_wait_traffic() { wait "${M_ROB_PID:-}" "${M_CAM_PID:-}" 2>/dev/null; }
+# wait for the flows (the exact PIDs, never a plain "wait": the sampler and tcpdump run until the trap)
+m_wait_traffic() { wait ${M_ROB_PID:-} ${M_CAM_PID:-} ${M_PRB_PID:-} 2>/dev/null; }
 
 # stop all background processes of this file: SIGINT (tcpdump writes its buffer), then SIGKILL after 1 s
 m_stop_all() {

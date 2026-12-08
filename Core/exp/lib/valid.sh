@@ -100,30 +100,38 @@ v7_session() {
 
 # V8: flow results exist (the flow KPIs are the result of a run). irtt: "result: <json>" (tools/urllc.sh) and the
 # file; iperf3: "received <rate> Mbit/s" (tools/traffic.sh).  v8_results <robot irtt output> <camera iperf3 output>
-v8_results() {
-  local j ok=1 rob=no cam=no
+# Mode ctrl: also the probe irtt result (3rd argument; Core/exp/lib/measure.sh m_probe).
+v8_results() { # <robot output> <camera output> [probe output]
+  local j ok=1 rob=no cam=no prb=- jp
   j=$(sed -n 's/^result: //p' "$1" 2>/dev/null | tail -1)
   [[ -n $j && -s $j ]] && rob=yes
   grep -qE 'received [0-9.]+ Mbit/s' "$2" 2>/dev/null && cam=yes
-  [[ $rob == yes && $cam == yes ]] && ok=0
-  _vres V8 $ok "robot irtt result: $rob${j:+ ($j)}; camera iperf3 result: $cam"
+  if [[ -n ${3:-} ]]; then
+    prb=no; jp=$(sed -n 's/^result: //p' "$3" 2>/dev/null | tail -1); [[ -n $jp && -s $jp ]] && prb=yes
+  fi
+  [[ $rob == yes && $cam == yes && $prb != no ]] && ok=0
+  _vres V8 $ok "robot irtt result: $rob${j:+ ($j)}; camera iperf3 result: $cam${3:+; probe irtt result: $prb}"
 }
 
 # V9 (mode ctrl): the controller ran to the end, its decision log exists, each TI subscription it made has a DELETE
 # with answer 204, and no influence data stays (V4 after the stop). The NEF keeps its subscriptions in memory only
 # (Core/run-core.sh:73-74).
-# TI log form (provisional until the controller design, Stage 4): one line per request,
+# TI log form (Core/ctrl/act.py, the same as Core/exp/core-run.sh): one line per request,
 #   "<epoch> POST <flow> <HTTP code> <subscription ID>" and "<epoch> DELETE <subscription ID> <HTTP code>".
-# v9_ctrl <controller ran to the end: yes|no> <decision log> <TI log>   (call v4_influence after it)
+# Decision log (Core/ctrl/dlog.py): "# name=value" lines, the column line, then one row per flow and window. The
+# log fills if it has at least <minimum rows> rows (the runner gives (timeline length - 2 s) x number of flows).
+# v9_ctrl <controller ran to the end: yes|no> <decision log> <TI log> [minimum rows]   (call v4_influence after it)
 v9_ctrl() {
-  local open
+  local open rows
   [[ $1 == yes ]] || { _vres V9 1 "controller stopped before the end"; return; }
   [[ -s $2 ]] || { _vres V9 1 "no decision log $2"; return; }
   [[ -r $3 ]] || { _vres V9 1 "no TI log $3"; return; }
+  rows=$(grep -v '^#' "$2" | tail -n +2 | wc -l)
+  ((rows >= ${4:-1})) || { _vres V9 1 "decision log: $rows rows, expected >= ${4:-1}"; return; }
   open=$(LC_ALL=C awk '$2 == "POST" && $4 == 201 { o[$5] = $3 } $2 == "DELETE" && $4 == 204 { delete o[$3] }
     END { for (i in o) printf "%s(%s) ", i, o[i] }' "$3")
   local posts dels; posts=$(LC_ALL=C awk '$2 == "POST" && $4 == 201' "$3" | wc -l); dels=$(LC_ALL=C awk '$2 == "DELETE" && $4 == 204' "$3" | wc -l)
-  [[ -z $open ]]; _vres V9 $? "TI subscriptions: $posts made, $dels deleted with 204${open:+; not deleted: $open}"
+  [[ -z $open ]]; _vres V9 $? "decision log $rows rows; TI subscriptions: $posts made, $dels deleted with 204${open:+; not deleted: $open}"
 }
 
 # V10: radio fixed: 0 handovers, 0 RRC re-establishments (UE log lines of tools/scenario.sh:310-311), and the same

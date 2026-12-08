@@ -11,21 +11,25 @@
 #   MODES        modes to run (default "b0"), note section 4:
 #                b0 = ULCL core, no UE routing: all flows on PSA-A
 #                static = ULCL core with Core/config/uerouting.static.yaml: robot on PSA-B, camera on PSA-A
-#                ctrl = as b0 and the core controller (AF) decides: not available before Stage 4
+#                ctrl = as b0, and the core controller Core/ctrl/core_ctrl.py (AF) runs during the timeline and
+#                       decides (Stage 5, notes/adr/ADR-001-core-only-controller.md); also the probe flow (UE2 ->
+#                       DN port 2113, every 100 ms, always via PSA-A: input of rule C4)
 #   RUNS         valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY extra runs per
 #                mode (default 2).
 #   N9_DELAY_MS  fixed delay on the N9 link I-UPF <-> PSA-A, each direction (default 0 = no delay; section 4.1)
-#   CAM_DIR, CAM_RATE  camera flow direction and rate (default dl, 1M; tools/traffic.sh ue1)
+#   CAM_DIR, CAM_RATE  camera flow direction and rate (default ul, 1M; tools/traffic.sh ue1). ul: a downlink-only flow does not move with TI (note section 8, item 5)
 #   SETTLE_S     seconds from the lab start to the timeline start (default 5)
 # Scenario file: one step per line "<time s> <step>"; "#" starts a comment. Steps:
 #   end                 timeline end (required); the robot and camera flows run from t = 0 to this time
 #   ti-post <rob|cam>   TI request for the flow (AF -> NEF, GPSI of its UE, UDR path, DNAI "edge" = PSA-B)
 #   ti-delete <rob|cam> DELETE of the TI subscription of the flow (back to PSA-A)
 # Checks per run (note section 5; the run is valid only if all pass): V1-V8, V10-V12 (lib/valid.sh); V9 in
-#   mode ctrl only. A failed V4 (TI data left in the UDR) restarts the core before the next run.
+#   mode ctrl only (controller ran to the end, decision log has a row per flow and window, each TI subscription
+#   deleted). A failed V4 (TI data left in the UDR) restarts the core before the next run.
 # Result: results/core-exp/<scenario>-<mode>-<time>/ (settings.txt, the scenario file, lab-up.log, valid.txt,
-#   kpi.txt, counters.csv, n4.pcap, robot-irtt.txt, camera.txt, ti.log, timeline.log, n9-*.txt, rt.txt, core
-#   and UE logs) and one line per run in results/core-exp/summary.csv.
+#   kpi.txt, counters.csv, n4.pcap, robot-irtt.txt, robot-live.txt, robot-irtt.json, camera.txt, ti.log,
+#   timeline.log, n9-*.txt, rt.txt, core and UE logs; mode ctrl also: decisions.csv, ctrl-ti.log, ctrl.log,
+#   probe-*) and one line per run in results/core-exp/summary.csv.
 set -uo pipefail
 export LC_ALL=C   # as tools/scenario.sh: the awk number formats (LC_NUMERIC=de_DE on this host)
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -39,7 +43,7 @@ MODES=${MODES:-b0}
 RUNS=${RUNS:-1}
 MAX_RETRY=${MAX_RETRY:-2}
 N9_DELAY_MS=${N9_DELAY_MS:-0}
-CAM_DIR=${CAM_DIR:-dl}
+CAM_DIR=${CAM_DIR:-ul}
 CAM_RATE=${CAM_RATE:-1M}
 SETTLE_S=${SETTLE_S:-5}
 user=${SUDO_USER:-root}
@@ -55,7 +59,7 @@ scen_end=$(sed 's/#.*//' "$scen" | awk '$2 == "end" { print $1 }' | tail -1)
 bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")))) { print NR": "$0 }')
 [[ -z $bad ]] || { echo "$scen: unknown steps: $bad"; exit 1; }
 for m in $MODES; do
-  case $m in b0 | static) ;; ctrl) echo "mode ctrl needs the core controller (Stage 4)"; exit 1 ;;
+  case $m in b0 | static | ctrl) ;;
     *) echo "unknown mode: $m (b0, static, ctrl)"; exit 1 ;; esac
 done
 [[ $N9_DELAY_MS =~ ^[0-9]+$ ]] || { echo "N9_DELAY_MS: whole ms"; exit 1; }
@@ -91,8 +95,30 @@ ti_delete() { # <flow>
   [[ $code == 204 ]] && unset "ti_sub[$f]"
 }
 
+# core controller (mode ctrl): started at t0, runs for the timeline length (Core/ctrl/core_ctrl.py)
+CTRL_PID=""
+ctrl_start() { # <seconds>
+  env E2E_RUN_DIR="$run" E2E_CTRL_DURATION_S="$1" E2E_CAM_DIR="$CAM_DIR" E2E_NEF_URL="$nef" E2E_DNN="$DNN" \
+    E2E_SNSSAI="$SNSSAI" E2E_ROB_GPSI="$(flow_gpsi rob)" E2E_ROB_DESC="$(flow_desc rob)" \
+    E2E_CAM_GPSI="$(flow_gpsi cam)" E2E_CAM_DESC="$(flow_desc cam)" \
+    python3 -I "$root/Core/ctrl/core_ctrl.py" >"$run/ctrl.log" 2>&1 &
+  CTRL_PID=$!
+}
+# wait at most 15 s for the controller end; then SIGTERM (it deletes its open TI subscriptions). Sets ctrl_end=yes
+# if it ended by itself with exit code 0 (input of V9). Not in $( ): "wait" needs the controller as a child.
+ctrl_wait() {
+  local i rc
+  ctrl_end=no
+  [[ -n $CTRL_PID ]] || return
+  for ((i = 0; i < 15; i++)); do kill -0 "$CTRL_PID" 2>/dev/null || break; sleep 1; done
+  kill -0 "$CTRL_PID" 2>/dev/null && { kill -TERM "$CTRL_PID"; sleep 2; }
+  wait "$CTRL_PID"; rc=$?; CTRL_PID=""
+  [[ $rc -eq 0 ]] && ctrl_end=yes
+}
+
 cleanup() {
   local f
+  [[ -n $CTRL_PID ]] && { kill -TERM "$CTRL_PID" 2>/dev/null; sleep 2; }
   m_stop_all
   for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # the NEF keeps subscriptions in memory only
   n9_del; m_chain_del
@@ -117,7 +143,8 @@ lab_up() {
 core_restart=no   # set by a failed V4: restart the core before the next run
 
 run_one() { # <mode> <run number>
-  local mode=$1 k=$2 valid=yes why="" t0 tend t step f dl du0=() u0=() h0 ev rob_gap="-" tp
+  local mode=$1 k=$2 valid=yes why="" t0 tend t step f dl du0=() u0=() h0 ev rob_gap="-" tp ctrl_end=no
+  M_ROB_PID="" M_CAM_PID="" M_PRB_PID="" CTRL_PID=""
   run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"; cp "$scen" "$run/"
   export VALID_LOG=$run/valid.txt; : >"$VALID_LOG"
@@ -168,6 +195,10 @@ run_one() { # <mode> <run number>
     t0=$(now); tend=""
     m_robot "$scen_end" "$run/robot-irtt.txt"
     m_camera "$CAM_DIR" "$CAM_RATE" "$scen_end" "$run/camera.txt"
+    if [[ $mode == ctrl ]]; then
+      m_probe "$scen_end" "$run/probe-irtt.txt"
+      ctrl_start "$scen_end"
+    fi
     while read -r t step f; do
       dl=$(awk -v a="$t0" -v t="$t" -v n="$(now)" 'BEGIN { d = a + t - n; printf "%.3f", (d > 0 ? d : 0) }')
       sleep "$dl"
@@ -177,6 +208,7 @@ run_one() { # <mode> <run number>
         tee -a "$run/timeline.log"
     done < <(sed 's/#.*//' "$scen" | awk '$1 ~ /^[0-9.]+$/' | sort -s -n -k1,1)
     m_wait_traffic
+    [[ $mode == ctrl ]] && ctrl_wait
     for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # a subscription left open by the timeline
     v12_n9 post "$N9_DELAY_MS"
     n9_show >"$run/n9-post.txt" 2>&1
@@ -193,7 +225,9 @@ run_one() { # <mode> <run number>
     v5_exit "$run/counters.csv" "$t0" rob dl "$(exp_exit "$mode" rob)" 500
     v6_rt "$run/rt.txt" "$tend"
     v7_session "$run/ue-ip-before.txt" "$run/ue-ip-after.txt" "$run/n4.pcap" "$t0" "$tend"
-    v8_results "$run/robot-irtt.txt" "$run/camera.txt"
+    v8_results "$run/robot-irtt.txt" "$run/camera.txt" $([[ $mode == ctrl ]] && echo "$run/probe-irtt.txt")
+    [[ $mode == ctrl ]] && v9_ctrl "$ctrl_end" "$run/decisions.csv" "$run/ctrl-ti.log" \
+      "$(awk -v d="$scen_end" -v n="$(wc -w <<<"$FLOWS")" 'BEGIN { printf "%d", (d - 2) * n }')"
     v4_influence end || core_restart=yes
     for u in 1 2; do
       v10_radio "$u" "$root/results/f1-smoke/ue$u/ue$u.log" "${u0[u]}" "${du0[u]}" "$(v_serving "$u")" "du$u"
@@ -210,7 +244,7 @@ run_one() { # <mode> <run number>
       local j; j=$(sed -n 's/^result: //p' "$run/robot-irtt.txt" | tail -1)
       while read -r tp ev _; do
         [[ -s $j ]] && echo "move $ev at $tp: $(m_gap "$j" "$(awk -v t="$tp" 'BEGIN { printf "%.3f", t - 1 }')" "$(awk -v t="$tp" 'BEGIN { printf "%.3f", t + 3 }')")"
-      done <"$ti_log"
+      done < <(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | sort -n)
     } >"$run/kpi.txt" 2>&1
     rob_gap=$(sed -n 's/^move .*gap_ms=\([0-9.]*\).*/\1/p' "$run/kpi.txt" | sort -n | tail -1)
   fi
@@ -221,7 +255,8 @@ run_one() { # <mode> <run number>
   kpi_v() { local v; v=$(sed -n "s/^$1=//p" "$run/kpi.txt" 2>/dev/null | head -1); echo "${v:--}"; }
   share_v() { local v; v=$(grep -o "$1_share_b=[0-9.NA]*" "$run/kpi.txt" 2>/dev/null | head -1 | cut -d= -f2); echo "${v:--}"; }
   local rtm; rtm=$(sed -n 's/^V6 [A-Z]* hub rt min \([0-9.]*\).*/\1/p' "$VALID_LOG" | head -1)
-  local np nd; np=$(awk '$2 == "POST" && $4 == 201' "$ti_log" | wc -l); nd=$(awk '$2 == "DELETE" && $4 == 204' "$ti_log" | wc -l)
+  local np nd; np=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "POST" && $4 == 201' | wc -l)
+  nd=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "DELETE" && $4 == 204' | wc -l)
   echo "$(date -Is),$name,$mode,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v cam_rate_mbps),$(kpi_v cam_loss_pct),$(share_v "cam_$CAM_DIR"),$np,$nd,$(basename "$run")" >>"$sum"
   echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul) | camera $(kpi_v cam_rate_mbps) Mbit/s loss $(kpi_v cam_loss_pct) % share B $(share_v "cam_$CAM_DIR") | TI $np/$nd"
   cp "$root"/results/core/{smf,pcf,nef,udr}.log "$root/results/core/mode" "$root"/results/f1-smoke/ue{1,2}/ue{1,2}.log "$run/" 2>/dev/null
