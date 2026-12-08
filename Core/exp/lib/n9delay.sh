@@ -45,3 +45,25 @@ n9_show() {
     ip netns exec "$ns" tc filter show dev "$dev"
   done
 }
+# n9_step <delay ms>: change the delay during a timeline (step "n9 <ms>" of Core/exp/core-run.sh, rule C1 tests).
+# If the qdisc is set: "tc qdisc change" of the netem qdisc on both ends. tc(8): "change: Some entities can be
+# modified 'in place'" (handle and parent stay), so the prio qdisc, the filter and the queued packets stay.
+# Hypothesis: netem drops no queued packet at a change; check: "dropped 0" of the netem qdisc in n9-post.txt.
+# If no qdisc is set (start value 0 ms): n9_set (add). A step to 0 ms keeps the qdisc with "delay 0ms".
+n9_step() {
+  local d=$1 e ns dev
+  [[ $d =~ ^[0-9]+$ ]] || { echo "N9 delay: '$d' is not a whole number of ms"; return 1; }
+  for e in $N9_ENDS; do
+    IFS=: read -r ns dev _ <<<"$e"
+    if ! ip netns exec "$ns" tc qdisc show dev "$dev" 2>/dev/null | grep -q '^qdisc netem 40:'; then
+      ((d == 0)) && continue
+      n9_set "$d"; return
+    fi
+  done
+  for e in $N9_ENDS; do
+    IFS=: read -r ns dev _ <<<"$e"
+    ip netns exec "$ns" tc qdisc show dev "$dev" 2>/dev/null | grep -q '^qdisc netem 40:' || continue
+    ip netns exec "$ns" tc qdisc change dev "$dev" parent 1:4 handle 40: netem delay "${d}ms" limit 1000 ||
+      { echo "N9 delay: tc change failed in $ns on $dev"; return 1; }
+  done
+}

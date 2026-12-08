@@ -20,6 +20,17 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_NEF_URL          TI subscription collection of the AF
   E2E_DNN, E2E_SNSSAI  DNN and S-NSSAI (8 hex digits SST+SD) of the TI request
   E2E_ROB_GPSI, E2E_ROB_DESC, E2E_CAM_GPSI, E2E_CAM_DESC   GPSI and flow description per flow (lib/common.sh)
+  E2E_POLICY           rules (default) | stay (no action, for a control run)
+  Rule values (policy.py; start values: proposal of 8 Dec):
+  E2E_C1_LOW_PCT=50    C1: worst robot share within the deadline below this value ...
+  E2E_C1_WINDOWS=3     ... in this number of windows in a row: MOVE to PSA-B
+  E2E_C4_HIGH_PCT=70   C4: worst probe share (PSA-A) within the deadline at or above this value ...
+  E2E_C4_PROBE_S=5     ... over a sliding window of this length ...
+  E2E_C4_DWELL_S=10    ... for this time: RETURN to PSA-A
+  E2E_HOLD_S=10        no new move of a flow for this time after its last move
+  E2E_CONFIRM_S=3      a move must show on the counters within this time, else it failed
+  E2E_FAIL_BLOCK_S=30  PSA-B is not a target for this time after a failed move
+  E2E_PROBE_INTERVAL_S=0.1  probe send interval (Core/exp/lib/measure.sh m_probe)
 """
 import os
 import signal
@@ -33,14 +44,6 @@ import inputs   # noqa: E402
 import policy   # noqa: E402
 
 FLOWS = ("rob", "cam")
-
-
-class FlowState:
-    """Per-flow state: open TI subscription, time and kind of the last move. The stability values of rule
-    set C1-C4 (dwell time, failed targets) use it in the next steps."""
-    def __init__(self):
-        self.last_move_t = None
-        self.last_action = ""
 
 
 def env(name, default=None):
@@ -68,9 +71,16 @@ def main():
         "deadline_ms": float(env("E2E_DEADLINE_MS", "10")),
         "cam_dir": env("E2E_CAM_DIR", "ul"),
         "nef_url": env("E2E_NEF_URL", "http://127.0.0.5:8000/3gpp-traffic-influence/v1/e2e-af/subscriptions"),
-        "policy": "skeleton (STAY only)",
+        "policy": env("E2E_POLICY", "rules"),
         "flows": FLOWS,
     }
+    for k, d in (("c1_low_pct", "50"), ("c1_windows", "3"), ("c4_high_pct", "70"), ("c4_probe_s", "5"),
+                 ("c4_dwell_s", "10"), ("hold_s", "10"), ("confirm_s", "3"), ("fail_block_s", "30"),
+                 ("probe_interval_s", "0.1")):
+        cfg[k] = float(env("E2E_" + k.upper(), d))
+    cfg["c1_windows"] = int(cfg["c1_windows"])
+    if cfg["policy"] not in ("rules", "stay"):
+        sys.exit("core_ctrl: E2E_POLICY must be rules or stay")
     flows = {f: {"gpsi": env(f"E2E_{f.upper()}_GPSI"), "desc": env(f"E2E_{f.upper()}_DESC"),
                  "dnn": env("E2E_DNN", "internet"), "sst": int(snssai[:2], 16), "sd": snssai[2:].lower()}
              for f in FLOWS}
@@ -84,7 +94,7 @@ def main():
     nef = act.Nef(cfg["nef_url"], os.path.join(run, "ctrl-ti.log"), flows)
     open(nef.ti_log, "a").close()
     log = dlog.DecisionLog(os.path.join(run, "decisions.csv"), cfg)
-    state = {f: FlowState() for f in FLOWS}
+    state = {f: policy.FlowState() for f in FLOWS}
 
     stop = {"sig": None}
 
@@ -107,16 +117,26 @@ def main():
         if stop["sig"] is not None:
             break
         t = time.time()
-        snap = {"t": t, "rob": rob.read(cfg["deadline_ms"]), "prb": prb.read(cfg["deadline_ms"]), "cnt": cnt.read(cfg["window_s"])}
+        snap = {"t": t, "rob": rob.read(cfg["deadline_ms"], t), "prb": prb.read(cfg["deadline_ms"], t),
+                "cnt": cnt.read(cfg["window_s"])}
+        # the reads of the last c4_probe_s seconds (window edge half a window back: read times vary a little)
+        snap["prb_win"] = prb.share_since(t - cfg["c4_probe_s"] + cfg["window_s"] / 2)
         for d in policy.decide(snap, state, cfg):
-            f = d["flow"]
+            f, st = d["flow"], state[d["flow"]]
             result = ""
             if d["action"] == "MOVE":
                 result = "ok" if nef.post(f) else "fail"
+                if result == "ok":
+                    st.on_b, st.cause, st.last_move_t, st.pending = True, d["rule"], t, ("MOVE", t)
+                else:   # the NEF refused the request: PSA-B is not a target for a time
+                    st.blocked_until = t + cfg["fail_block_s"]
+                st.c1_streak, st.c4_good_since = 0, None
             elif d["action"] == "RETURN":
                 result = "ok" if nef.delete(f) else "fail"
-            if result == "ok":
-                state[f].last_move_t, state[f].last_action = t, d["action"]
+                if result == "ok":
+                    st.on_b, st.cause, st.last_move_t, st.pending = False, "", t, ("RETURN", t)
+                st.c1_streak, st.c4_good_since = 0, None
+            pw = snap["prb_win"]
             a = snap["cnt"].get(f"{f}_{flow_dir[f]}_a")
             b = snap["cnt"].get(f"{f}_{flow_dir[f]}_b")
             r, p = snap["rob"], snap["prb"]
@@ -127,6 +147,8 @@ def main():
                      "rob_dl_in": r["dl_in"],
                      "prb_n": p["n"], "prb_lost": p["lost"], "prb_ul_p90": p["ul_p90"], "prb_dl_p90": p["dl_p90"],
                      "prb_ul_in": p["ul_in"], "prb_dl_in": p["dl_in"],
+                     "prb_win_n": pw[0], "prb_win_in": None if pw[1] is None else min(pw[1], pw[2]),
+                     "c1_streak": st.c1_streak,
                      "rule": d["rule"], "action": d["action"], "target": d["target"], "result": result,
                      "reason": d["reason"]})
 

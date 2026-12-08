@@ -23,6 +23,7 @@
 #   end                 timeline end (required); the robot and camera flows run from t = 0 to this time
 #   ti-post <rob|cam>   TI request for the flow (AF -> NEF, GPSI of its UE, UDR path, DNAI "edge" = PSA-B)
 #   ti-delete <rob|cam> DELETE of the TI subscription of the flow (back to PSA-A)
+#   n9 <ms>             change the N9 delay I-UPF <-> PSA-A to <ms> (lib/n9delay.sh n9_step; trigger of rule C1)
 # Checks per run (note section 5; the run is valid only if all pass): V1-V8, V10-V12 (lib/valid.sh); V9 in
 #   mode ctrl only (controller ran to the end, decision log has a row per flow and window, each TI subscription
 #   deleted). A failed V4 (TI data left in the UDR) restarts the core before the next run.
@@ -56,13 +57,15 @@ HUB_INIT='loss ue1 du2 10;loss ue2 du1 10'   # UE1 near DU1, UE2 near DU2 (tools
 [[ -f $scen ]] || { echo "no scenario file $scen"; exit 1; }
 scen_end=$(sed 's/#.*//' "$scen" | awk '$2 == "end" { print $1 }' | tail -1)
 [[ $scen_end =~ ^[0-9]+$ ]] && ((scen_end >= 20)) || { echo "$scen: no line '<s> end' with s >= 20"; exit 1; }
-bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")))) { print NR": "$0 }')
+bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")) || ($2 == "n9" && $3 ~ /^[0-9]+$/))) { print NR": "$0 }')
 [[ -z $bad ]] || { echo "$scen: unknown steps: $bad"; exit 1; }
 for m in $MODES; do
   case $m in b0 | static | ctrl) ;;
     *) echo "unknown mode: $m (b0, static, ctrl)"; exit 1 ;; esac
 done
 [[ $N9_DELAY_MS =~ ^[0-9]+$ ]] || { echo "N9_DELAY_MS: whole ms"; exit 1; }
+# largest N9 delay of the run (start value or a step "n9 <ms>"): V12 post expects netem packets if it is > 0
+n9_max=$(sed 's/#.*//' "$scen" | awk -v m="$N9_DELAY_MS" '$2 == "n9" && $3 > m { m = $3 } END { print m }')
 [[ $CAM_DIR == dl || $CAM_DIR == ul ]] || { echo "CAM_DIR: dl or ul"; exit 1; }
 
 now() { date +%s.%N | cut -c1-14; }
@@ -101,7 +104,7 @@ ctrl_start() { # <seconds>
   env E2E_RUN_DIR="$run" E2E_CTRL_DURATION_S="$1" E2E_CAM_DIR="$CAM_DIR" E2E_NEF_URL="$nef" E2E_DNN="$DNN" \
     E2E_SNSSAI="$SNSSAI" E2E_ROB_GPSI="$(flow_gpsi rob)" E2E_ROB_DESC="$(flow_desc rob)" \
     E2E_CAM_GPSI="$(flow_gpsi cam)" E2E_CAM_DESC="$(flow_desc cam)" \
-    python3 -I "$root/Core/ctrl/core_ctrl.py" >"$run/ctrl.log" 2>&1 &
+    python3 -I -B "$root/Core/ctrl/core_ctrl.py" >"$run/ctrl.log" 2>&1 &
   CTRL_PID=$!
 }
 # wait at most 15 s for the controller end; then SIGTERM (it deletes its open TI subscriptions). Sets ctrl_end=yes
@@ -143,7 +146,7 @@ lab_up() {
 core_restart=no   # set by a failed V4: restart the core before the next run
 
 run_one() { # <mode> <run number>
-  local mode=$1 k=$2 valid=yes why="" t0 tend t step f dl du0=() u0=() h0 ev rob_gap="-" tp ctrl_end=no
+  local mode=$1 k=$2 valid=yes why="" t0 tend t step f dl du0=() u0=() h0 ev rob_gap="-" tp ctrl_end=no res
   M_ROB_PID="" M_CAM_PID="" M_PRB_PID="" CTRL_PID=""
   run="$out/$name-$mode-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"; cp "$scen" "$run/"
@@ -203,14 +206,20 @@ run_one() { # <mode> <run number>
       dl=$(awk -v a="$t0" -v t="$t" -v n="$(now)" 'BEGIN { d = a + t - n; printf "%.3f", (d > 0 ? d : 0) }')
       sleep "$dl"
       [[ $step == end ]] && { tend=$(awk -v a="$t0" -v t="$t" 'BEGIN { printf "%.3f", a + t }'); break; }
-      case $step in ti-post) ti_post "$f" ;; ti-delete) ti_delete "$f" ;; esac
-      echo "  t=$t (at $(awk -v a="$t0" -v n="$(now)" 'BEGIN { printf "%.1f", n - a }') s) $step $f: $(tail -1 "$ti_log")" |
+      case $step in
+        ti-post) ti_post "$f"; res=$(tail -1 "$ti_log") ;;
+        ti-delete) ti_delete "$f"; res=$(tail -1 "$ti_log") ;;
+        n9) tp=$(now)
+            if n9_step "$f" >>"$run/n9-steps.txt" 2>&1; then res="$tp n9 $f ok"
+            else res="$tp n9 $f FAILED"; _vres V12 1 "step n9 $f at t=$t failed (n9-steps.txt)" >/dev/null; fi ;;
+      esac
+      echo "  t=$t (at $(awk -v a="$t0" -v n="$(now)" 'BEGIN { printf "%.1f", n - a }') s) $step $f: $res" |
         tee -a "$run/timeline.log"
     done < <(sed 's/#.*//' "$scen" | awk '$1 ~ /^[0-9.]+$/' | sort -s -n -k1,1)
     m_wait_traffic
     [[ $mode == ctrl ]] && ctrl_wait
     for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # a subscription left open by the timeline
-    v12_n9 post "$N9_DELAY_MS"
+    v12_n9 post "$n9_max"
     n9_show >"$run/n9-post.txt" 2>&1
     echo "UE1 $(ueip "$UE1_NS" ue1) UE2 $(ueip "$UE2_NS" ue2)" >"$run/ue-ip-after.txt"
     sleep 11   # the hub rt line that covers the end (the hub writes one line per 10 s)
@@ -245,6 +254,11 @@ run_one() { # <mode> <run number>
       while read -r tp ev _; do
         [[ -s $j ]] && echo "move $ev at $tp: $(m_gap "$j" "$(awk -v t="$tp" 'BEGIN { printf "%.3f", t - 1 }')" "$(awk -v t="$tp" 'BEGIN { printf "%.3f", t + 3 }')")"
       done < <(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | sort -n)
+      # reaction of the controller to each N9 delay step: time to its first TI request after the step
+      while read -r tp ev f _; do
+        [[ $ev == n9 && $mode == ctrl ]] || continue   # no controller in b0 and static: no reaction line
+        echo "react n9 $f at $(awk -v t="$tp" -v a="$t0" 'BEGIN { printf "%.1f", t - a }') s: $(awk -v t="$tp" '$1 > t { printf "%s %s after %.1f s", $2, $3, $1 - t; f = 1; exit } END { if (!f) print "no TI request" }' "$run/ctrl-ti.log" 2>/dev/null)"
+      done < <(grep -o '[0-9.]* n9 [0-9]* [a-zA-Z]*$' "$run/timeline.log" 2>/dev/null)
     } >"$run/kpi.txt" 2>&1
     rob_gap=$(sed -n 's/^move .*gap_ms=\([0-9.]*\).*/\1/p' "$run/kpi.txt" | sort -n | tail -1)
   fi

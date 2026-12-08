@@ -14,9 +14,11 @@ controller reads its line (no time stamp in the line).
 Counters reads the last row of the counters file of the runner (Core/exp/lib/measure.sh, m_sampler: header
 $COUNTER_HEADER, then "<epoch> <packets>..." once per second) and gives the packets since the last read.
 """
+import collections
 import math
 import os
 import re
+import time
 
 _DUR = re.compile(r"([0-9.]+)(ns|µs|us|ms|s|m|h)")
 _UNIT_MS = {"ns": 1e-6, "µs": 1e-3, "us": 1e-3, "ms": 1.0, "s": 1e3, "m": 6e4, "h": 3.6e6}
@@ -45,13 +47,17 @@ class IrttTail:
         self.pos = 0
         self.part = ""      # an incomplete last line, kept for the next read
         self.max_seq = -1   # highest sequence number read so far
+        self.hist = collections.deque()   # (read time, UL in deadline, DL in deadline); a lost packet: (t, False, False)
+        self.deadline_ms = None
 
-    def read(self, deadline_ms):
+    def read(self, deadline_ms, now=None):
         """Statistics of the replies read since the last call: dict with n, lost, ul_p50, ul_p90, ul_in,
         dl_p50, dl_p90, dl_in (in = share in % within the deadline; a lost packet counts as a miss, as
         tools/irtt-summary.py). Empty values are None."""
         ul, dl, new_seq = [], [], 0
         prev_max = self.max_seq
+        now = time.time() if now is None else now
+        self.deadline_ms = deadline_ms
         try:
             with open(self.path, encoding="utf-8", errors="replace") as f:
                 f.seek(self.pos)
@@ -77,7 +83,11 @@ class IrttTail:
                 ul.append(sd)
             if rd is not None:
                 dl.append(rd)
+            self.hist.append((now, sd is not None and sd <= deadline_ms, rd is not None and rd <= deadline_ms))
         lost = max(0, (self.max_seq - prev_max) - new_seq) if prev_max >= 0 else 0
+        self.hist.extend([(now, False, False)] * lost)
+        while self.hist and self.hist[0][0] < now - 60:
+            self.hist.popleft()
         n = len(ul) if ul else len(dl)
 
         def share(vals):
@@ -87,6 +97,16 @@ class IrttTail:
         return {"n": n, "lost": lost,
                 "ul_p50": pct(ul, 50), "ul_p90": pct(ul, 90), "ul_in": share(ul),
                 "dl_p50": pct(dl, 50), "dl_p90": pct(dl, 90), "dl_in": share(dl)}
+
+
+    def share_since(self, t_from):
+        """Packets read after t_from (time.time()): (n, UL share %, DL share %) within the deadline of the
+        last read; a lost packet counts as a miss. (0, None, None) if there is none. Input of rule C4 (probe on
+        PSA-A over a sliding window)."""
+        h = [x for x in self.hist if x[0] > t_from]
+        if not h:
+            return 0, None, None
+        return len(h), 100.0 * sum(x[1] for x in h) / len(h), 100.0 * sum(x[2] for x in h) / len(h)
 
 
 class Counters:

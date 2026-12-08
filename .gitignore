@@ -14,3 +14,5 @@ CLAUDE.md
 # local files, not part of the repo
 /log.txt
 /.claude/settings.json
+__pycache__/
+*.pyc

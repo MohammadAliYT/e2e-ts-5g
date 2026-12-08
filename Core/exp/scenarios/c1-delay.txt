@@ -1,0 +1,7 @@
+# Core timeline for rules C1 (delay) and C4 (return), Stage 5 step 2. Start with N9_DELAY_MS=0.
+# 0-20 s: PSA-A good. 20 s: 10 ms on N9 (PSA-A misses the 10 ms deadline). 70 s: back to 0 ms.
+# Expected in mode ctrl: C1 MOVE of the robot about 3 s after 20 s; C4 RETURN about 15 s after 70 s.
+# Modes b0 and static on the same timeline are the baselines.
+20 n9 10
+70 n9 0
+120 end
