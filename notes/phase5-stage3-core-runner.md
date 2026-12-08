@@ -1,6 +1,6 @@
 # Phase 5, Stage 3: core experiment runner and run validity
 
-Status: design approved in principle by Ali on 8 Dec 2026 (folder structure, modes, checks V1–V10, temporary mangle chain). Also approved on 8 Dec: check V11, and a fixed delay with `tc netem` on the N9 link between the I-UPF and PSA-A (section 4.1). Additions made after an approval are marked "(new, not approved)". Code: `Core/exp/lib/` (common, valid, measure, n9delay) and `Core/exp/test/lib-test.sh`, tested live on 8 Dec; `core-run.sh` is next.
+Status: design approved in principle by Ali on 8 Dec 2026 (folder structure, modes, checks V1–V10, temporary mangle chain). Also approved on 8 Dec: check V11, and a fixed delay with `tc netem` on the N9 link between the I-UPF and PSA-A (section 4.1). Additions made after an approval are marked "(new, not approved)". Code: `Core/exp/lib/` (common, valid, measure, n9delay) and `Core/exp/test/lib-test.sh`, tested live on 8 Dec. `Core/exp/core-run.sh` (modes `b0` and `static`) and the timelines `idle`, `ti-rob` and `ti-cam` were tested on 8 Dec (section 10). Decisions for the core controller: `notes/adr/ADR-001-core-only-controller.md` (draft).
 
 Abbreviations: AF = application function, CN = core network, DN = data network, DNAI = DN access identifier, GPSI = generic public subscription identifier, KPI = key performance indicator, MSISDN = mobile station international subscriber directory number, NEF = network exposure function, NRF = network repository function, PCC = policy and charging control, PCF = policy control function, PDB = packet delay budget, PDR = packet detection rule, PFCP = packet forwarding control protocol, GTP-U = GPRS tunnelling protocol, user plane, GPRS = general packet radio service, PSA = PDU session anchor, PDU = protocol data unit, QER = QoS enforcement rule, QFI = QoS flow identifier, QoS = quality of service, RTT = round-trip time, rt = real-time factor of the RFsim hub, SMF = session management function, SUPI = subscription permanent identifier, TI = traffic influence, TOS = type of service, UDP = user datagram protocol, UDM = unified data management, UDR = unified data repository, UE = user equipment, ULCL = uplink classifier, UPF = user plane function, 5QI = 5G QoS identifier.
 
@@ -45,7 +45,8 @@ Both flows are steering candidates. The robot flow is the first candidate. The c
 - Check V5 has an expected exit for each flow and mode.
 - The KPIs and `summary.csv` have one column set for each flow (exit share, move times, delay or rate).
 - Check V9 counts TI requests for each flow.
-- To move the camera flow with TI, the AF sends the camera filter text `permit out ip from 10.150.0.2/32 5201-5202 to assigned`. Hypothesis: the PCF attach patch matches this filter as it matches the robot filter (both sides are normalized with the free5GC `flowdesc` package). Check: one TI test for the camera flow before Stage 5.
+- To move the camera flow with TI, the AF sends the camera filter text `permit out ip from 10.150.0.2/32 5201-5202 to assigned`. The PCF attach patch matches this filter as it matches the robot filter. Confirmed on 8 Dec (section 8, item 5): the SMF sent the filter `5201-5202` to the I-UPF at the TI request, and the camera uplink moved to PSA-B.
+- Limit: a TI move changes the uplink path at once. The downlink of a connection follows its last uplink packet (connection mark in the DN, section 9, item 15). A flow with downlink data and almost no uplink packets stays on its first exit (section 8, item 5).
 
 ## 4. Modes
 
@@ -155,8 +156,20 @@ Steering: share of each flow on PSA-B; time from each TI request to the first pa
 1. Timeline content: the steps that trigger the core rules C1 (delay), C2 (load), C3 (failure) and C4 (return) of the Stage 1 design. The step form is `<s> <step>` (`Core/exp/core-run.sh`, steps `end`, `ti-post`, `ti-delete`). The steps for C1–C4 are decided with the controller in Stage 4/5 (ADR). Timelines now: `idle` (no move) and `ti-rob` (one TI move at fixed times, to test the runner).
 2. Delay of the central path: decided by Ali on 8 Dec, netem on N9 (section 4.1). Open: decision on the value. Proposal: 10 ms. The pre-test and the runs of 8 Dec show that with 10 ms the robot flow misses 10 ms on PSA-A for all packets and meets it on PSA-B for 99 % (DL) and 92 % to 95 % (UL).
 3. MSISDN provisioning: `Core/exp/setup-gpsi.sh` sets the GPSI of each UE from `lib/common.sh` (`SUBSCRIBERS`) and shows the result. Check V11 makes sure that the GPSIs are correct before each run.
-4. Move gap (new, 8 Dec, `ti-rob`, 10 ms): the longest time between two robot replies is 27.0 ms at the TI request (PSA-A to PSA-B) and 61.2 ms at the DELETE (PSA-B to PSA-A), no lost packets. Hypothesis: the move back to the longer path adds about 20 ms RTT, so the first replies on PSA-A come later. Check: `ti-rob` with `N9_DELAY_MS=0` (the "cost of a move" case).
-5. Camera TI (section 3): timeline `ti-cam` (TI request for the camera filter at 20 s, DELETE at 40 s). Expected: camera share on PSA-B about 0.33, robot stays on PSA-A.
+4. Move gap (8 Dec): the longest time between two robot replies in the 4 s (400 packets) after each TI step. No run lost a packet.
+
+   | Run | Robot moves | At TI request | At DELETE |
+   |---|---|---|---|
+   | `ti-rob`, 10 ms (`ti-rob-b0-20261208-114310`, test plan step 2) | yes | 27.0 ms | 61.2 ms |
+   | `ti-rob`, 0 ms (`ti-rob-b0-20261208-121343`) | yes | 45.4 ms | 44.7 ms |
+   | `ti-cam`, 10 ms, camera DL (`ti-cam-b0-20261208-121542`) | no | 32.0 ms | 27.1 ms |
+   | `ti-cam`, 10 ms, camera UL (`ti-cam-b0-20261208-121917`) | no | 27.6 ms | 33.3 ms |
+
+   Without a robot move the longest gap is 27 ms to 33 ms (radio and rt jitter). With a move it is 27 ms to 61 ms. The hypothesis of 7 Dec (the move back to the longer path causes the 61 ms) is not confirmed: at 0 ms both moves give about 45 ms. Result: a move adds at most about 30 ms to one gap and loses no packet. Hypothesis: this is the time for the PFCP modification and the first packets on the new path. Check: more runs of `ti-rob` at 0 ms in Stage 5.
+5. Camera TI (section 3), timeline `ti-cam` (TI request for the camera filter at 20 s, DELETE at 40 s):
+   - Camera downlink (`CAM_DIR=dl`, `ti-cam-b0-20261208-121542`): TI request 201, DELETE 204, but the camera share on PSA-B is 0.000. The run is also invalid (V6, rt min 0.970). Cause: the core did its part (the N4 capture shows the PFCP modification with the filter `5201-5202` to the I-UPF at 20 s, as for the robot). The camera stream (iperf3 UDP, reverse mode) sent 1 uplink packet only, at the start, through PSA-A (`cam_ul_a=1`). The DN sends the downlink of a connection through the link of its last uplink packet (`RAN/interfaces/netns.sh:6`, `:71-76`). Thus the camera downlink stays on PSA-A. The robot sends uplink packets every 10 ms, so its downlink follows its uplink.
+   - Camera uplink (`CAM_DIR=ul`, `ti-cam-b0-20261208-121917`): valid, rt min 0.986, TI 1/1. Camera share on PSA-B 0.341 (uplink packets on PSA-B from 20 s to 40 s), robot share 0.000, camera 1.00 Mbit/s, 0.00 % loss. The port range `5201-5202` works in the user plane (before, only the single port 2112 was tested).
+   - Proposal (new, not approved): the camera flow runs in the uplink direction (`CAM_DIR=ul`) in all Phase 5 runs. A camera sends its video to the network, so this is also the realistic direction. The default in `core-run.sh` is still `dl`.
 6. KPI deadline (section 7): decision on 10 ms main plus 9 ms second column. `summary.csv` has both columns now.
 
 ## 9. Lab limits (differences from a real 3GPP deployment)
@@ -189,7 +202,7 @@ Configuration and data:
 
 User plane and DN:
 
-15. One DN server address (10.150.0.2) is behind both exits. The return path uses connection marks and source routes (`RAN/interfaces/netns.sh`, `dn_ulcl`). A real edge site has its own application server; there is no application relocation.
+15. One DN server address (10.150.0.2) is behind both exits. The return path uses connection marks and source routes (`RAN/interfaces/netns.sh`, `dn_ulcl`). A real edge site has its own application server; there is no application relocation. Consequence: the downlink of a connection changes its exit only after an uplink packet on the new exit. A downlink-only flow does not move (section 8, item 5).
 16. All nodes are on one host. Without netem the central and edge paths have the same delay. The central path delay is a fixed netem delay on N9 only, with no jitter and no loss (section 4.1). A real transport network has jitter.
 17. Nobody receives the UP path change notification (notification address `127.0.0.1:9099` has no listener).
 18. QoS is signalled but not enforced: the OAI scheduler ignores 5QI, PDB and GFBR, and the UPF has QoS off (`notes/ran-ts-test-plan.md:79`).
@@ -217,3 +230,4 @@ Stock behaviour seen in the H3 runs (not changed):
    The core restarted at each mode change. V12 "gone" passed after each run.
 3. One run with TI data left in the UDR on purpose. Expected: V4 marks the run invalid; the core restarts; the repeated run is valid. Done on 8 Dec: run 1 "V4 FAIL start: influenceData count 1", invalid, no timeline; run 2 after the core restart: V4 count 0, valid.
 4. N9 delay pre-test, one `b0` run with 10 ms and one TI request. Expected: the PFCP heartbeat request to response time at PSA-A in the N4 capture stays below 1 ms; the robot RTT on PSA-A is about 20 ms longer than at 0 ms; on PSA-B it does not change; V12 passes. Done on 8 Dec with `Core/exp/test/lib-test.sh 10 60`: all checks V1–V12 passed (18 lines), results in section 4.1.
+5. Open points 4 and 5 (section 8): `ti-rob` with 0 ms, `ti-cam` with 10 ms (camera downlink, then uplink). Done on 8 Dec. `ti-rob` 0 ms: valid, robot share on PSA-B 0.336. `ti-cam` downlink: invalid (V6), camera did not move. `ti-cam` uplink: valid, camera share on PSA-B 0.341. Results and cause in section 8, items 4 and 5.
