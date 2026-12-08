@@ -1,0 +1,189 @@
+info:
+  version: 1.0.7
+  description: SMF initial local configuration
+
+configuration:
+  smfName: SMF # the name of this SMF
+
+  # Service-based interface information
+  sbi:
+    scheme: http # the protocol for sbi (http or https)
+    registerIPv4: 127.0.0.2 # IP used to register to NRF
+    bindingIPv4: 127.0.0.2 # IP used to bind the service
+    port: 8000 # Port used to bind the service
+    tls: # the local path of TLS key
+      key: cert/smf.key # SMF TLS Certificate
+      pem: cert/smf.pem # SMF TLS Private key
+
+  # the SBI services provided by this SMF, refer to TS 29.502
+  serviceNameList:
+    - nsmf-pdusession # Nsmf_PDUSession service
+    - nsmf-event-exposure # Nsmf_EventExposure service
+    - nsmf-oam # OAM service
+    - nsmf-callback
+
+  # the S-NSSAI (Single Network Slice Selection Assistance Information) list supported by this AMF
+  snssaiInfos:
+    - sNssai: # S-NSSAI (Single Network Slice Selection Assistance Information)
+        sst: 1 # Slice/Service Type (uinteger, range: 0~255)
+        sd: 010203 # Slice Differentiator (3 bytes hex string, range: 000000~FFFFFF)
+      dnnInfos: # DNN information list
+        - dnn: internet # Data Network Name
+          dns: # the IP address of DNS
+            ipv4: 8.8.8.8
+            ipv6: 2001:4860:4860::8888
+    - sNssai: # S-NSSAI (Single Network Slice Selection Assistance Information)
+        sst: 1 # Slice/Service Type (uinteger, range: 0~255)
+        sd: 112233 # Slice Differentiator (3 bytes hex string, range: 000000~FFFFFF)
+      dnnInfos: # DNN information list
+        - dnn: internet # Data Network Name
+          dns: # the IP address of DNS
+            ipv4: 8.8.8.8
+            ipv6: 2001:4860:4860::8888
+
+  # Optional: PLMN IDs configuration.
+  plmnList:
+    - mcc: 208 # Mobile Country Code (3 digits string, digit: 0~9)
+      mnc: 93 # Mobile Network Code (2 or 3 digits string, digit: 0~9)
+  locality: area1 # Name of the location where a set of AMF, SMF, PCF and UPFs are located
+
+  # PFCP (Packet Forwarding Control Protocol) configuration for N4 interface.
+  pfcp:
+    # addr config is deprecated in smf config v1.0.3, please use the following config
+    nodeID: 10.100.0.1 # the Node ID of this SMF
+    listenAddr: 10.100.0.1 # the IP/FQDN of N4 interface on this SMF (PFCP)
+    externalAddr: 10.100.0.1 # the IP/FQDN of N4 interface on this SMF (PFCP)
+    assocFailAlertInterval: 10s
+    assocFailRetryInterval: 30s
+    heartbeatInterval: 10s
+
+  # e2e-ts phase 5 (CORE_MODE=ulcl): I-UPF + PSA-A ("central") + PSA-B ("local edge").
+  # UPF selection rules in smf v1.4.6 (internal/context/user_plane_information.go, snssai.go):
+  # - UE IP and anchor: a leaf UPF with a pool (selectAnchorUPF ignores dnaiList, SelectUPFAndAllocUEIP picks
+  #   at random among them). Only PSA-A has a pool, so the anchor and the default path are always PSA-A.
+  # - Path of a PCC rule (CreatePccRuleDataPath -> selectMatchUPF): DNAI "" matches only UPFs without dnaiList
+  #   (PSA-A); DNAI "edge" matches PSA-B. The I-UPF has a dnaiList that no request uses, so it is never an end.
+  userplaneInformation:
+    upNodes: # information of userplane node (AN or UPF)
+      gNB1: # the name of the node
+        type: AN # the type of the node (AN or UPF)
+      I-UPF: # uplink classifier; keeps the N3 address of the single-UPF lab
+        type: UPF
+        nodeID: 10.100.0.11
+        addr: 10.100.0.11
+        sNssaiUpfInfos:
+          - sNssai:
+              sst: 1
+              sd: 010203
+            dnnUpfInfoList:
+              - dnn: internet
+                dnaiList: [ulcl]
+          - sNssai:
+              sst: 1
+              sd: 112233
+            dnnUpfInfoList:
+              - dnn: internet
+                dnaiList: [ulcl]
+        interfaces:
+          - interfaceType: N3
+            endpoints:
+              - 10.100.0.11
+            networkInstances:
+              - internet
+          - interfaceType: N9
+            endpoints:
+              - 10.100.0.11
+            networkInstances:
+              - internet
+      PSA-A: # "central" exit (company data centre), default anchor, owns the UE IP pools
+        type: UPF
+        nodeID: 10.100.0.12
+        addr: 10.100.0.12
+        sNssaiUpfInfos:
+          - sNssai:
+              sst: 1
+              sd: 010203
+            dnnUpfInfoList:
+              - dnn: internet
+                pools:
+                  - cidr: 10.60.0.0/16
+                staticPools:
+                  - cidr: 10.60.100.0/24
+          - sNssai:
+              sst: 1
+              sd: 112233
+            dnnUpfInfoList:
+              - dnn: internet
+                pools:
+                  - cidr: 10.61.0.0/16
+                staticPools:
+                  - cidr: 10.61.100.0/24
+        interfaces:
+          - interfaceType: N9
+            endpoints:
+              - 10.100.0.12
+            networkInstances:
+              - internet
+      PSA-B: # "local edge" exit, reached only by DNAI "edge" (traffic influence) or a uerouting specificPath
+        type: UPF
+        nodeID: 10.100.0.13
+        addr: 10.100.0.13
+        sNssaiUpfInfos:
+          - sNssai:
+              sst: 1
+              sd: 010203
+            dnnUpfInfoList:
+              - dnn: internet
+                dnaiList: [edge]
+                # no pool: PSA-B must never be chosen as the anchor (hypothesis H7: no panic without a pool
+                # in smf v1.4.6; a panic was reported for v3.3.0, costasgk.github.io/ulcl-traffic-steering-free5gc)
+        interfaces:
+          # N3 entry only for the SMF: a uerouting specificPath is used only if its last UPF has an N3 and
+          # an N9 interface for the DNN (smf bp_manager.go:58-67, commit 0a5d00f); without it the SMF
+          # logs "No more valid PSA2 path found" (7 Dec pre-check via PSA-B). No gNB link to PSA-B.
+          - interfaceType: N3
+            endpoints:
+              - 10.100.0.13
+            networkInstances:
+              - internet
+          - interfaceType: N9
+            endpoints:
+              - 10.100.0.13
+            networkInstances:
+              - internet
+
+    # the topology graph of userplane, A and B represent the two nodes of each link
+    links:
+      - A: gNB1
+        B: I-UPF
+      - A: I-UPF
+        B: PSA-A
+      - A: I-UPF
+        B: PSA-B
+
+  # ULCL pre-config paths (uerouting.yaml groups) on; a UE without a group uses the default path
+  ulcl: true
+
+  # retransmission timer for PDU session modification command
+  t3591:
+    enable: true # true or false
+    expireTime: 16s # default is 6 seconds
+    maxRetryTimes: 3 # the max number of retransmission
+
+  # retransmission timer for PDU session release command
+  t3592:
+    enable: true # true or false
+    expireTime: 16s # default is 6 seconds
+    maxRetryTimes: 3 # the max number of retransmission
+
+  nrfUri: http://127.0.0.10:8000 # a valid URI of NRF
+  nrfCertPem: cert/nrf.pem # NRF Certificate
+  urrPeriod: 30 # default usage report period in seconds
+  urrThreshold: 500000 # default usage report threshold in bytes
+  requestedUnit: 1000
+
+# Logging Configuration
+logger:
+  enable: true # true or false
+  level: info # how detailed to output, value: trace, debug, info, warn, error, fatal, panic
+  reportCaller: false # enable the caller report or not, value: true or false

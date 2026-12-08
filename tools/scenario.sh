@@ -135,8 +135,15 @@ stop_ctrl() {
   wait "$ctrl_pid" 2>/dev/null
   ctrl_pid=""; }
 ipid=""; irtt_err=""; irtt_ns=""   # irtt client PID of the current run (global: the exit trap stops it)
+ping_pids=""   # ping PIDs of the current run (global: the exit trap stops them; a ping left running keeps its UE
+               # namespace alive after "ip netns delete" (man ip-netns), so netns.sh up failed on 7 Dec)
+traffic_pids=""   # tools/traffic.sh PIDs of the current run (global: the exit trap stops them and their iperf3)
 cleanup() {
   [[ -n $ipid ]] && kill -INT "$ipid" 2>/dev/null
+  [[ -n $ping_pids ]] && kill -INT $ping_pids 2>/dev/null
+  if [[ -n $traffic_pids ]]; then   # iperf3 clients (as the normal stop after the timeline), then tools/traffic.sh
+    pkill -INT -f "iperf3 -c [^ ]+ -p 520[1-4] " 2>/dev/null; sleep 1; kill $traffic_pids 2>/dev/null
+  fi
   stop_ctrl
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   chown -R "$user": "$out" 2>/dev/null; }
@@ -254,6 +261,7 @@ run_one() { # <mode> <run number>
       ip netns exec "${!ns}" ping -D -n -i 0.2 -W 1 -I "ue$u" "$DN_IP" >"$run/ping$u.txt" 2>&1 &
       pp[u]=$!
     done
+    ping_pids="${pp[1]} ${pp[2]}"
     sleep 1
     t0=$(now)
     tend=""   # planned timeline end (epoch s): the rt check uses only hub rt lines up to this time
@@ -276,7 +284,7 @@ run_one() { # <mode> <run number>
         if [[ $p == traffic\ * ]]; then
           read -r _ tu td tr ts <<<"$p"
           "$root/tools/traffic.sh" "$tu" "$td" "$tr" "$ts" >>"$run/traffic.txt" 2>&1 &
-          tp+=($!)
+          tp+=($!); traffic_pids+=" $!"
         else
           hubc+="$p"$'\n'
         fi
@@ -296,11 +304,13 @@ run_one() { # <mode> <run number>
       done
       for p in "${tp[@]}"; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
     fi
+    traffic_pids=""
     [[ -n $IRTT ]] && irtt_end
     for u in 1 2; do
       pe=$(now)
       kill -INT "${pp[u]}" 2>/dev/null; wait "${pp[u]}" 2>/dev/null   # SIGINT: ping prints its summary
       read -r "lo[u]" "gp[u]" < <(ping_eval "$run/ping$u.txt" "$ps" "$pe")
+      ping_pids=${ping_pids/${pp[u]}/}
       h[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Processing reconfigurationWithSync')
       d[u]=$(count "$(ue_log "$u")" "${u0[u]}" 'Initiating RRC re-establishment')
       p1[u]=$(pingpong "$(ue_log "$u")" "${u0[u]}" 1)

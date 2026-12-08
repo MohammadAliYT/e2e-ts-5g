@@ -1,0 +1,232 @@
+diff --git a/internal/context/af_subscription.go b/internal/context/af_subscription.go
+index 9b9a748..f81c2e8 100644
+--- a/internal/context/af_subscription.go
++++ b/internal/context/af_subscription.go
+@@ -12,6 +12,7 @@ type AfSubscription struct {
+ 	TiSub        *models.Nef_TrafInfl_TrafficInfluSub
+ 	AppSessID    string // use in single UE case
+ 	InfluID      string // use in multiple UE case
++	Supi         string // e2e-ts patch: SUPI of a GPSI subscription (stored in the UDR)
+ 	NotifCorreID string
+ 	Log          *logrus.Entry
+ 
+diff --git a/internal/sbi/consumer/consumer.go b/internal/sbi/consumer/consumer.go
+index 568a26f..5781e20 100644
+--- a/internal/sbi/consumer/consumer.go
++++ b/internal/sbi/consumer/consumer.go
+@@ -7,6 +7,7 @@ import (
+ 	"github.com/free5gc/openapi/nrf/NFDisc"
+ 	"github.com/free5gc/openapi/nrf/NFMgmt"
+ 	"github.com/free5gc/openapi/pcf/PolAuth"
++	"github.com/free5gc/openapi/udm/SDM"
+ 	"github.com/free5gc/openapi/udr/DR"
+ )
+ 
+@@ -21,6 +22,7 @@ type Consumer struct {
+ 	*nnrfService
+ 	*npcfService
+ 	*nudrService
++	*nudmService // e2e-ts patch: GPSI to SUPI (udm_service.go)
+ }
+ 
+ func NewConsumer(nef nef) (*Consumer, error) {
+@@ -43,6 +45,11 @@ func NewConsumer(nef nef) (*Consumer, error) {
+ 		consumer: c,
+ 		clients:  make(map[string]*DR.APIClient),
+ 	}
++
++	c.nudmService = &nudmService{
++		consumer: c,
++		clients:  make(map[string]*SDM.APIClient),
++	}
+ 	return c, nil
+ }
+ 
+diff --git a/internal/sbi/processor/ti.go b/internal/sbi/processor/ti.go
+index 8faedef..43b6a25 100644
+--- a/internal/sbi/processor/ti.go
++++ b/internal/sbi/processor/ti.go
+@@ -78,7 +78,10 @@ func (p *Processor) PostTrafficInfluenceSubscription(
+ 		c.JSON(int(pd.Status), pd)
+ 		return
+ 	}
+-	if len(tiSub.Gpsi) > 0 || len(tiSub.Ipv4Addr) > 0 || len(tiSub.Ipv6Addr) > 0 {
++	// e2e-ts patch (free5gc-nef-ti-gpsi.patch): a UE address goes to the PCF (N5); a GPSI without a UE address
++	// goes to the UDR with the SUPI from the UDM (TS 29.522 4.4.7). Stock: a GPSI went to the PCF, which binds
++	// only by UE address.
++	if len(tiSub.Ipv4Addr) > 0 || len(tiSub.Ipv6Addr) > 0 {
+ 		// Single UE, sent to PCF
+ 		asc := p.convertTrafficInfluSubToAppSessionContext(tiSub, afSub.NotifCorreID)
+ 		appSessId, pd, err := p.Consumer().PostAppSessions(asc)
+@@ -98,10 +101,29 @@ func (p *Processor) PostTrafficInfluenceSubscription(
+ 		default:
+ 			afSub.AppSessID = appSessId
+ 		}
+-	} else if len(tiSub.ExternalGroupId) > 0 || tiSub.AnyUeInd {
++	} else if len(tiSub.Gpsi) > 0 || len(tiSub.ExternalGroupId) > 0 || tiSub.AnyUeInd {
+ 		// Group or any UE, sent to UDR
+-		afSub.InfluID = uuid.New().String()
+ 		tiData := p.convertTrafficInfluSubToTrafficInfluData(tiSub, afSub.NotifCorreID)
++		if len(tiSub.Gpsi) > 0 {
++			supi, pd, err := p.Consumer().GetSupiByGpsi(tiSub.Gpsi)
++			switch {
++			case pd != nil:
++				c.Set(sbi.IN_PB_DETAILS_CTX_STR, pd.Cause)
++				c.JSON(int(pd.Status), pd)
++				return
++			case err != nil:
++				problemDetails := &models.ProblemDetails{
++					Status: http.StatusInternalServerError,
++					Detail: "Query to UDM failed",
++				}
++				c.Set(sbi.IN_PB_DETAILS_CTX_STR, problemDetails.Cause)
++				c.JSON(int(problemDetails.Status), problemDetails)
++				return
++			}
++			tiData.Supi = supi
++			afSub.Supi = supi
++		}
++		afSub.InfluID = uuid.New().String()
+ 
+ 		_, pd, err := p.Consumer().AppDataInfluenceDataPut(afSub.InfluID, tiData)
+ 		switch {
+@@ -216,6 +238,7 @@ func (p *Processor) PutIndividualTrafficInfluenceSubscription(
+ 	appSessID := afSub.AppSessID
+ 	influID := afSub.InfluID
+ 	notifCorreID := afSub.NotifCorreID
++	supi := afSub.Supi
+ 	af.Mu.RUnlock()
+ 
+ 	updatedAppSessID := appSessID
+@@ -241,6 +264,7 @@ func (p *Processor) PutIndividualTrafficInfluenceSubscription(
+ 		}
+ 	} else if influID != "" {
+ 		tiData := p.convertTrafficInfluSubToTrafficInfluData(tiSub, notifCorreID)
++		tiData.Supi = supi // e2e-ts patch: keep the SUPI of a GPSI subscription
+ 
+ 		_, pd, err := p.Consumer().AppDataInfluenceDataPut(influID, tiData)
+ 		switch {
+diff --git a/internal/sbi/consumer/udm_service.go b/internal/sbi/consumer/udm_service.go
+new file mode 100644
+index 0000000..1c6589a
+--- /dev/null
++++ b/internal/sbi/consumer/udm_service.go
+@@ -0,0 +1,118 @@
++package consumer
++
++// e2e-ts patch (free5gc-nef-ti-gpsi.patch): NEF -> UDM GPSI to SUPI translation for traffic influence of an
++// individual UE identified by GPSI (TS 29.522 4.4.7: the NEF interacts with the UDM by Nudm_SDM, then stores the
++// request in the UDR; TS 29.503 6.1.3.12 GET /{ueId}/id-translation-result).
++
++import (
++	"net/http"
++	"sync"
++
++	"github.com/free5gc/nef/internal/logger"
++	"github.com/free5gc/openapi"
++	"github.com/free5gc/openapi/models"
++	"github.com/free5gc/openapi/nrf/NFDisc"
++	"github.com/free5gc/openapi/udm/SDM"
++	sbi_metrics "github.com/free5gc/util/metrics/sbi"
++)
++
++type nudmService struct {
++	consumer *Consumer
++
++	mu      sync.RWMutex
++	clients map[string]*SDM.APIClient
++	sdmUri  string
++}
++
++func (s *nudmService) getSdmClient(uri string) *SDM.APIClient {
++	s.mu.RLock()
++	if client, ok := s.clients[uri]; ok {
++		defer s.mu.RUnlock()
++		return client
++	}
++
++	configuration := SDM.NewConfiguration()
++	configuration.SetBasePath(uri)
++	configuration.SetMetrics(sbi_metrics.SbiMetricHook)
++	configuration.SetHTTPClient(http.DefaultClient)
++	cli := SDM.NewAPIClient(configuration)
++
++	s.mu.RUnlock()
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	s.clients[uri] = cli
++	return cli
++}
++
++func (s *nudmService) getUdmSdmUri() (string, error) {
++	s.mu.RLock()
++	uri := s.sdmUri
++	s.mu.RUnlock()
++	if uri != "" {
++		return uri, nil
++	}
++
++	param := NFDisc.SearchNFInstancesRequest{
++		ServiceNames: []models.Nrf_NFMgmt_ServiceName{models.Nrf_NFMgmt_ServiceName_NUDM_SDM},
++	}
++	_, sUri, err := s.consumer.SearchNFInstances(
++		s.consumer.Config().NrfUri(),
++		models.Nrf_NFMgmt_ServiceName_NUDM_SDM,
++		models.Nrf_NFMgmt_NFType_UDM,
++		models.Nrf_NFMgmt_NFType_NEF,
++		&param,
++	)
++	if err != nil {
++		return "", err
++	}
++	s.mu.Lock()
++	s.sdmUri = sUri
++	s.mu.Unlock()
++	return sUri, nil
++}
++
++// GetSupiByGpsi returns the SUPI of a GPSI (Nudm_SDM GetSupiOrGpsi).
++func (s *nudmService) GetSupiByGpsi(gpsi string) (string, *models.ProblemDetails, error) {
++	uri, err := s.getUdmSdmUri()
++	if err != nil {
++		return "", nil, err
++	}
++
++	client := s.getSdmClient(uri)
++	if client == nil {
++		return "", nil, openapi.ReportError("could not initialize the SDM client")
++	}
++
++	ctx, _, err := s.consumer.Context().GetTokenCtx(models.Nrf_NFMgmt_ServiceName_NUDM_SDM, models.Nrf_NFMgmt_NFType_UDM)
++	if err != nil {
++		return "", nil, err
++	}
++
++	var req SDM.GetSupiOrGpsiRequest
++	req.SetUeId(gpsi)
++	rsp, err := client.GPSIToSUPITranslationOrSUPIToGPSITranslationApi.GetSupiOrGpsi(ctx, &req)
++	if err != nil {
++		switch apiErr := err.(type) {
++		case openapi.GenericOpenAPIError:
++			switch errorModel := apiErr.Model().(type) {
++			case SDM.GetSupiOrGpsiError:
++				return "", errorModel.ProblemDetails, nil
++			case error:
++				return "", openapi.ProblemDetailsSystemFailure(errorModel.Error()), nil
++			default:
++				return "", nil, openapi.ReportError("openapi error")
++			}
++		case error:
++			return "", openapi.ProblemDetailsSystemFailure(apiErr.Error()), nil
++		default:
++			return "", nil, openapi.ReportError("server no response")
++		}
++	}
++
++	if rsp == nil || rsp.Udm_SDM_IdTranslationResult == nil || rsp.Udm_SDM_IdTranslationResult.Supi == "" {
++		return "", openapi.ProblemDetailsDataNotFound("no SUPI for GPSI " + gpsi), nil
++	}
++	supi := rsp.Udm_SDM_IdTranslationResult.Supi
++	logger.ConsumerLog.Infof("e2e-ts: GPSI %s -> SUPI %s", gpsi, supi)
++	return supi, nil, nil
++}

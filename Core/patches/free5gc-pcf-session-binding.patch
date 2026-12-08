@@ -1,0 +1,15 @@
+diff --git a/internal/context/context.go b/internal/context/context.go
+index 2a71765..5b606da 100644
+--- a/internal/context/context.go
++++ b/internal/context/context.go
+@@ -363,7 +363,9 @@ func (c *PCFContext) SessionBinding(req *models.Pcf_PolAuth_AppSessionContextReq
+ 		c.UePool.Range(func(key, value interface{}) bool {
+ 			ue := value.(*UeContext)
+ 			policy, err = ueSMPolicyFindByAppSessionContext(ue, req)
+-			return true
++			// e2e-ts patch (free5gc-pcf-session-binding.patch), backport of free5gc/pcf d50a287: stop at the UE
++			// that has the session; going on would overwrite the match with the next UE's "not found".
++			return policy == nil
+ 		})
+ 	}
+ 	if policy == nil && err == nil {

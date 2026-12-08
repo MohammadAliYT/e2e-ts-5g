@@ -46,7 +46,13 @@ pgrep -f 'rfsim-[h]ub' >/dev/null && { echo "hub already running - run tools/lab
 [[ -x $HUB ]] || { echo "hub not built: $HUB"; exit 1; }
 
 echo "== core"
-if ss -HlnS | grep -q ':38412'; then echo "  core already running"; else
+# CORE_MODE=single|ulcl and UEROUTING (ulcl): passed on to Core/run-core.sh (environment). A running core must
+# have the same mode (results/core/mode, written by run-core.sh; no file = a core from before phase 5 = single).
+want="${CORE_MODE:-single} $([[ ${CORE_MODE:-single} == ulcl ]] && echo "${UEROUTING:-}")"
+if ss -HlnS | grep -q ':38412'; then
+  have=$(cat "$root/results/core/mode" 2>/dev/null || echo "single ")
+  [[ $have == "$want" ]] || { echo "core runs as '$have', wanted '$want' - run tools/lab-down.sh all first"; exit 1; }
+  echo "  core already running ($have)"; else
   bgu core Core/run-core.sh
   wait_for "AMF (NGAP 38412)" 60 "ss -HlnS | grep -q ':38412'"
   sleep 3; fi

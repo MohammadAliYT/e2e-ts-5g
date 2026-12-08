@@ -46,5 +46,5 @@ dnnList:
 # Controls logging level and output for the UPF.
 logger:
   enable: true # true or false
-  level: info # how detailed to output, value: trace, debug, info, warn, error, fatal, panic
+  level: warn # e2e-ts: warn (7 Dec, logs grew to 24 GB); go-upf accepts trace|debug|info|warn|... (upf pkg/factory/config.go:58)
   reportCaller: false # enable the caller report or not, value: true or false

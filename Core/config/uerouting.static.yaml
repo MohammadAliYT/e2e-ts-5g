@@ -1,0 +1,33 @@
+info:
+  version: 1.0.7
+  description: Routing information for UE - e2e-ts phase 5 (CORE_MODE=ulcl), static baseline
+
+# Static baseline (decision 8): robot (UE2) via PSA-B, camera (UE1) via PSA-A, no change at run time.
+# UE1 has no group: default path gNB1 -> I-UPF -> PSA-A.
+# specificPath selects by destination address only: smf v1.4.6 ignores DestinationPort (the condition at
+# internal/sbi/processor/ulcl_procedure.go:233-234 is inverted: the ports are set only when ParsePorts fails).
+# So all UE2 traffic to the DN server goes via PSA-B. UE2 carries only the robot flow, so this is the robot flow.
+ueRoutingInfo:
+  UE2:
+    members:
+      - imsi-208930000000002
+    topology:
+      - A: gNB1
+        B: I-UPF
+      - A: I-UPF
+        B: PSA-A
+    specificPath:
+      - dest: 10.150.0.2/32
+        path: [I-UPF, PSA-B]
+
+pfdDataForApp:
+  - applicationId: robot
+    pfds:
+      - pfdID: pfd-robot
+        flowDescriptions:
+          - permit out ip from 10.150.0.2/32 2112 to assigned
+  - applicationId: camera
+    pfds:
+      - pfdID: pfd-camera
+        flowDescriptions:
+          - permit out ip from 10.150.0.2/32 5201-5202 to assigned

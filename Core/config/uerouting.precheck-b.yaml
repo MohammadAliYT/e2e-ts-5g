@@ -1,0 +1,30 @@
+info:
+  version: 1.0.7
+  description: Routing information for UE - e2e-ts phase 5 (CORE_MODE=ulcl), Stage 2 path pre-check via PSA-B
+
+# Pre-check only (not a baseline): UE1 (camera) and UE2 (robot) both via PSA-B, so that the 4 PSA-B checks
+# (2 UEs x uplink/downlink) run with one core start. The static baseline is uerouting.static.yaml.
+# specificPath selects by destination address only (DestinationPort is ignored, see uerouting.static.yaml).
+ueRoutingInfo:
+  UE1:
+    members:
+      - imsi-208930000000001
+    topology:
+      - A: gNB1
+        B: I-UPF
+      - A: I-UPF
+        B: PSA-A
+    specificPath:
+      - dest: 10.150.0.2/32
+        path: [I-UPF, PSA-B]
+  UE2:
+    members:
+      - imsi-208930000000002
+    topology:
+      - A: gNB1
+        B: I-UPF
+      - A: I-UPF
+        B: PSA-A
+    specificPath:
+      - dest: 10.150.0.2/32
+        path: [I-UPF, PSA-B]

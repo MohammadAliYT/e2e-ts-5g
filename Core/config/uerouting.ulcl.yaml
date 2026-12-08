@@ -1,0 +1,23 @@
+info:
+  version: 1.0.7
+  description: Routing information for UE - e2e-ts phase 5 (CORE_MODE=ulcl), B0 and core controller
+
+# No UE group: both UEs use the default path gNB1 -> I-UPF -> PSA-A. The core controller moves a flow at run
+# time with traffic influence (DNAI "edge" -> PSA-B, smfcfg.ulcl.yaml).
+ueRoutingInfo: {}
+
+# PFDs (packet flow descriptions) for the N5 traffic influence path: the NEF drops trafficFilters on that path
+# (nef ti.go convertTrafficInfluSubToAppSessionContext), the PCC rule carries only the afAppId, and the SMF takes
+# the first flow description of the matching PFD (smf sm_context_policy.go applyFlowInfoOrPFD).
+# Same filter form as the flowRule records (pcf smpolicy.go: "permit out ip from <DN> <ports> to assigned").
+pfdDataForApp:
+  - applicationId: robot
+    pfds:
+      - pfdID: pfd-robot
+        flowDescriptions:
+          - permit out ip from 10.150.0.2/32 2112 to assigned
+  - applicationId: camera
+    pfds:
+      - pfdID: pfd-camera
+        flowDescriptions:
+          - permit out ip from 10.150.0.2/32 5201-5202 to assigned

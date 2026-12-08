@@ -1,0 +1,26 @@
+version: 1.0.3
+description: UPF initial local configuration - e2e-ts phase 5 (CORE_MODE=ulcl), PSA-B (local edge exit)
+
+# PFCP (N4); nodeID must match smfcfg.ulcl.yaml
+pfcp:
+  addr: 10.100.0.13
+  nodeID: 10.100.0.13
+  retransTimeout: 1s
+  maxRetrans: 3
+
+# GTP-U: one socket on 10.100.0.13 serves N3 and N9 (upstream config/multiUPF/upfcfg01.yaml lists one N3 entry)
+gtpu:
+  forwarder: gtp5g
+  ifList:
+    - addr: 10.100.0.13
+      type: N3
+
+# UE pools: go-upf routes them into upfgtp in this namespace (downlink from N6 enters the GTP tunnel)
+dnnList:
+  - dnn: internet
+    cidr: 10.60.0.0/16
+
+logger:
+  enable: true
+  level: warn # e2e-ts: warn (7 Dec, logs grew to 24 GB); go-upf accepts trace|debug|info|warn|... (upf pkg/factory/config.go:58)
+  reportCaller: false
