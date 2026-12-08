@@ -210,11 +210,12 @@ User plane and DN:
 RAN:
 
 19. RFsim hub, co-channel, software real-time limit (rt), A3 off, radio fixed for Phase 5.
+20. 5QI 82 (PDB 10 ms, PER 1e-4) cannot be met in the UL in this lab, also on a good CN path: the UL one-way delay has a radio tail (p99 15 ms to 20 ms; 2 % to 13 % of the robot packets miss 10 ms with 0 ms on N9). The DL meets 10 ms for about 99.5 %. Analysis: `notes/phase5-stage5-core-ctrl.md`, section 7.
 
 Stock behaviour seen in the H3 runs (not changed):
 
-20. After a TI DELETE, the SMF removes the PDRs on PSA-B but keeps the PSA-B session.
-21. SMF warning "Unexpected state ... PFCPModification" after a charging update (`charging_trigger.go:104`); `CheckState` only writes a log line.
+21. After a TI DELETE, the SMF removes the PDRs on PSA-B but keeps the PSA-B session.
+22. SMF warning "Unexpected state ... PFCPModification" after a charging update (`charging_trigger.go:104`); `CheckState` only writes a log line.
 
 ## 10. Test plan (after approval of the code; no lab run before)
 

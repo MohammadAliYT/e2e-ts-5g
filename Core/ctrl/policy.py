@@ -24,6 +24,21 @@ c1-delay-ctrl-20261208-124912). When the path is cut, irtt writes no line at all
 the input is the number of replies, not the loss count. C3 has priority over C1 and C4 and does not wait for the
 hold time (a fault is urgent). On PSA-B: RETURN and block PSA-B for fail_block_s. On PSA-A: MOVE to PSA-B if it is
 not blocked; the move confirmation (counters) catches a fault that is not on the exit (for example the radio).
+
+Minimum rules (cfg delay_rule = min; decided by Ali on 8 Dec, notes/phase5-stage5-core-ctrl.md sections 7 and 8).
+delay_rule = share keeps the rules above unchanged (comparison runs).
+  Reference: the fastest UL and DL one-way delay of the robot and of the probe in the first cal_s (20 s) of the
+  timeline (core_ctrl.py). The radio tail does not touch the fastest packets; if they get slower, the delay comes
+  from the path (the CN). No C1 or C4 decision before the reference is set (C3 needs no reference).
+  C1: a window is flagged if the robot DL minimum of the window (1 s) > reference + min_dl_ms (1 ms, tied to the CN
+  PDB: TS 23.501 Table 5.7.4-1 NOTE 4, 5QI 82), or the robot UL minimum over the last min_ul_win_s (5 s) >
+  reference + min_ul_ms (3 ms, our choice from the data: UL radio variance), or the worst share < c1_low_pct (the
+  present rule: a queue can leave the minimum low). MOVE after c1_windows (3) flagged windows in a row.
+  Replay on 22 runs not used for tuning (8 Dec): 0 flagged good windows, 0 false moves, detection 3 s (DL or both
+  directions) and 7 s (UL only, synthetic); the 3 s UL window flagged 6 good windows.
+  C4: the probe on PSA-A over the last c4_probe_s (5 s) has DL minimum <= reference + min_dl_ms and UL minimum <=
+  reference + min_ul_ms, for c4_dwell_s (10 s). The present C4 (worst share >= 70 %) passed in 30 of 111 probe
+  windows with +5 ms on PSA-A (c1-mild ctrl runs of 8 Dec) and returned the robot to a slow PSA-A once.
 """
 
 
@@ -37,6 +52,7 @@ class FlowState:
         self.c1_streak = 0          # windows in a row with the C1 condition
         self.c3_streak = 0          # windows in a row with the C3 condition
         self.c4_good_since = None   # start time of the C4 condition (probe in budget)
+        self.c1_why = ""            # parts of the C1 condition in the last window (minimum rule)
         self.blocked_until = 0.0    # PSA-B blocked as target after a failed move
 
 
@@ -96,35 +112,67 @@ def _robot(snap, s, cfg):
             return {"flow": "rob", "action": "MOVE", "target": "b", "rule": "C3", "reason": f"{why} on PSA-A"}
         return _stay("rob", f"C3 met on PSA-A ({why}), PSA-B blocked for {s.blocked_until - t:.0f} s", "C3")
 
+    use_min = cfg["delay_rule"] == "min"
+    ref = snap.get("ref")
+    if use_min and ref is None:
+        return _stay("rob", "calibration of the reference (no C1 or C4 decision)")
+
     if not s.on_b:
         # C1: the robot misses the deadline on PSA-A in c1_windows windows in a row
-        s.c1_streak = s.c1_streak + 1 if worst is not None and worst < low else 0
+        why = []
+        if worst is not None and worst < low:
+            why.append(f"worst share {_p(worst)} < {low:.0f} %")
+        if use_min:
+            dmin, umin = r["dl_min"], snap["rob_ul_min_w"]
+            if dmin is not None and ref["rob_dl"] is not None and dmin > ref["rob_dl"] + cfg["min_dl_ms"]:
+                why.append(f"DL min {dmin:.2f} ms > ref {ref['rob_dl']:.2f} + {cfg['min_dl_ms']:g} ms")
+            if umin is not None and ref["rob_ul"] is not None and umin > ref["rob_ul"] + cfg["min_ul_ms"]:
+                why.append(f"UL min ({cfg['min_ul_win_s']:g} s) {umin:.2f} ms > ref {ref['rob_ul']:.2f} + "
+                           f"{cfg['min_ul_ms']:g} ms")
+        s.c1_streak = s.c1_streak + 1 if why else 0
+        s.c1_why = "; ".join(why)
         if s.c1_streak < cfg["c1_windows"]:
-            return _stay("rob", f"on PSA-A, worst share {_p(worst)} (C1 {s.c1_streak}/{cfg['c1_windows']})")
+            return _stay("rob", f"on PSA-A, worst share {_p(worst)}{', ' + s.c1_why if s.c1_why else ''} "
+                                f"(C1 {s.c1_streak}/{cfg['c1_windows']})")
         if t < s.blocked_until:
             return _stay("rob", f"C1 met, PSA-B blocked for {s.blocked_until - t:.0f} s", "C1")
         if s.last_move_t is not None and t - s.last_move_t < cfg["hold_s"]:
             return _stay("rob", f"C1 met, hold {cfg['hold_s'] - (t - s.last_move_t):.0f} s after the last move", "C1")
         return {"flow": "rob", "action": "MOVE", "target": "b", "rule": "C1",
-                "reason": f"worst share {_p(worst)} < {low:.0f} % in {s.c1_streak} windows"}
+                "reason": f"{s.c1_why} in {s.c1_streak} windows" if use_min else
+                          f"worst share {_p(worst)} < {low:.0f} % in {s.c1_streak} windows"}
 
     # on PSA-B. C4: the probe on PSA-A meets the deadline (sliding window) for the dwell time
     n, pul, pdl = snap["prb_win"]
     pw = _min(pul, pdl)
     enough = n >= 0.8 * cfg["c4_probe_s"] / cfg["probe_interval_s"]
-    if enough and pw is not None and pw >= high:
+    if use_min:
+        _, mul, mdl = snap["prb_min_win"]
+        good = (mul is not None and mdl is not None and ref["prb_ul"] is not None and ref["prb_dl"] is not None
+                and mdl <= ref["prb_dl"] + cfg["min_dl_ms"] and mul <= ref["prb_ul"] + cfg["min_ul_ms"])
+        ptxt = (f"probe min UL/DL {_ms(mul)}/{_ms(mdl)} (ref {_ms(ref['prb_ul'])}/{_ms(ref['prb_dl'])} + "
+                f"{cfg['min_ul_ms']:g}/{cfg['min_dl_ms']:g} ms)")
+    else:
+        good = pw is not None and pw >= high
+        ptxt = f"probe {_p(pw)}"
+    if enough and good:
         if s.c4_good_since is None:
             s.c4_good_since = t
     else:
         s.c4_good_since = None
     good_s = 0.0 if s.c4_good_since is None else t - s.c4_good_since
     if good_s < cfg["c4_dwell_s"]:
-        return _stay("rob", f"on PSA-B ({s.cause}), probe {_p(pw)} n={n} (C4 {good_s:.0f}/{cfg['c4_dwell_s']:.0f} s)")
+        return _stay("rob", f"on PSA-B ({s.cause}), {ptxt} n={n} (C4 {good_s:.0f}/{cfg['c4_dwell_s']:.0f} s)")
     if s.last_move_t is not None and t - s.last_move_t < cfg["hold_s"]:
         return _stay("rob", "C4 met, hold after the last move", "C4")
     return {"flow": "rob", "action": "RETURN", "target": "a", "rule": "C4",
-            "reason": f"probe on PSA-A {_p(pw)} >= {high:.0f} % for {good_s:.0f} s"}
+            "reason": f"probe on PSA-A: {ptxt} for {good_s:.0f} s" if use_min else
+                      f"probe on PSA-A {_p(pw)} >= {high:.0f} % for {good_s:.0f} s"}
 
 
 def _p(v):
     return "-" if v is None else f"{v:.0f} %"
+
+
+def _ms(v):
+    return "-" if v is None else f"{v:.2f}"

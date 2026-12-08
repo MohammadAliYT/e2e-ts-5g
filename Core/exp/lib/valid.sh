@@ -134,6 +134,16 @@ v9_ctrl() {
   [[ -z $open ]]; _vres V9 $? "decision log $rows rows; TI subscriptions: $posts made, $dels deleted with 204${open:+; not deleted: $open}"
 }
 
+# V14 (mode ctrl): the calibration window of the controller is clean (items a-f: Core/exp/lib/v14_cal.py; approved
+# by Ali on 8 Dec, notes/phase5-stage5-core-ctrl.md section 8). Needs the line "core_ctrl: calibration ..." in
+# ctrl.log, robot-irtt.json, probe-irtt.json and counters.csv of the run.
+# v14_cal <run folder> <t0> <time of the first timeline step s> <N9 start delay ms>
+v14_cal() {
+  local out rc
+  out=$(python3 -I -B "$(dirname "${BASH_SOURCE[0]}")/v14_cal.py" "$@" 2>&1); rc=$?
+  _vres V14 $rc "$out"
+}
+
 # V10: radio fixed: 0 handovers, 0 RRC re-establishments (UE log lines of tools/scenario.sh:310-311), and the same
 # serving DU at the start and at the end (expected DU of the UE).
 # v10_radio <UE number> <UE log> <first line of the run> <DU at start> <DU at end> <expected DU>

@@ -47,14 +47,17 @@ class IrttTail:
         self.pos = 0
         self.part = ""      # an incomplete last line, kept for the next read
         self.max_seq = -1   # highest sequence number read so far
-        self.hist = collections.deque()   # (read time, UL in deadline, DL in deadline); a lost packet: (t, False, False)
+        # (read time, UL in deadline, DL in deadline, UL one-way ms, DL one-way ms); a lost packet: (t, False, False,
+        # None, None)
+        self.hist = collections.deque()
         self.deadline_ms = None
 
     def read(self, deadline_ms, now=None):
-        """Statistics of the replies read since the last call: dict with n, lost, ul_p50, ul_p90, ul_in,
-        dl_p50, dl_p90, dl_in (in = share in % within the deadline; a lost packet counts as a miss, as
-        tools/irtt-summary.py). Empty values are None."""
-        ul, dl, new_seq = [], [], 0
+        """Statistics of the replies read since the last call: dict with n, lost, ul_p50, ul_p90, ul_in, ul_min,
+        dl_p50, dl_p90, dl_in, dl_min (in = share in % within the deadline; a lost packet counts as a miss, as
+        tools/irtt-summary.py; min = fastest packet), seq_lo, seq_hi (lowest and highest sequence number of the
+        replies). Empty values are None."""
+        ul, dl, new_seq, seqs = [], [], 0, []
         prev_max = self.max_seq
         now = time.time() if now is None else now
         self.deadline_ms = deadline_ms
@@ -77,15 +80,16 @@ class IrttTail:
                 continue
             if seq > prev_max:
                 new_seq += 1
+            seqs.append(seq)
             self.max_seq = max(self.max_seq, seq)
             sd, rd = go_dur_ms(kv.get("sd", "")), go_dur_ms(kv.get("rd", ""))
             if sd is not None:
                 ul.append(sd)
             if rd is not None:
                 dl.append(rd)
-            self.hist.append((now, sd is not None and sd <= deadline_ms, rd is not None and rd <= deadline_ms))
+            self.hist.append((now, sd is not None and sd <= deadline_ms, rd is not None and rd <= deadline_ms, sd, rd))
         lost = max(0, (self.max_seq - prev_max) - new_seq) if prev_max >= 0 else 0
-        self.hist.extend([(now, False, False)] * lost)
+        self.hist.extend([(now, False, False, None, None)] * lost)
         while self.hist and self.hist[0][0] < now - 60:
             self.hist.popleft()
         n = len(ul) if ul else len(dl)
@@ -95,8 +99,9 @@ class IrttTail:
             return None if tot == 0 else 100.0 * sum(v <= deadline_ms for v in vals) / tot
 
         return {"n": n, "lost": lost,
-                "ul_p50": pct(ul, 50), "ul_p90": pct(ul, 90), "ul_in": share(ul),
-                "dl_p50": pct(dl, 50), "dl_p90": pct(dl, 90), "dl_in": share(dl)}
+                "ul_p50": pct(ul, 50), "ul_p90": pct(ul, 90), "ul_in": share(ul), "ul_min": min(ul, default=None),
+                "dl_p50": pct(dl, 50), "dl_p90": pct(dl, 90), "dl_in": share(dl), "dl_min": min(dl, default=None),
+                "seq_lo": min(seqs, default=None), "seq_hi": max(seqs, default=None)}
 
 
     def share_since(self, t_from):
@@ -107,6 +112,15 @@ class IrttTail:
         if not h:
             return 0, None, None
         return len(h), 100.0 * sum(x[1] for x in h) / len(h), 100.0 * sum(x[2] for x in h) / len(h)
+
+    def min_since(self, t_from):
+        """Packets read after t_from (time.time()): (n, UL minimum ms, DL minimum ms) of the one-way delays (the
+        fastest packet; a lost packet counts in n only). (0, None, None) if there is none. Input of the minimum
+        rules (C1: robot UL; C4: probe; notes/phase5-stage5-core-ctrl.md section 8)."""
+        h = [x for x in self.hist if x[0] > t_from]
+        ul = [x[3] for x in h if x[3] is not None]
+        dl = [x[4] for x in h if x[4] is not None]
+        return len(h), min(ul, default=None), min(dl, default=None)
 
 
 class Counters:

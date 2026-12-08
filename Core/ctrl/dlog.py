@@ -9,6 +9,8 @@ import csv
 COLUMNS = ["t", "flow", "exit_seen", "pkts_a", "pkts_b", "ti_sub",
            "rob_n", "rob_lost", "rob_ul_p50", "rob_ul_p90", "rob_ul_in", "rob_dl_p50", "rob_dl_p90", "rob_dl_in",
            "prb_n", "prb_lost", "prb_ul_p90", "prb_dl_p90", "prb_ul_in", "prb_dl_in", "prb_win_n", "prb_win_in",
+           "rob_dl_min", "rob_ul_min_w", "prb_win_ul_min", "prb_win_dl_min",
+           "ref_rob_ul", "ref_rob_dl", "ref_prb_ul", "ref_prb_dl",
            "c1_streak", "c3_streak",
            "rule", "action", "target", "result", "reason"]
 

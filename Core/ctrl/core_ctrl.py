@@ -21,6 +21,9 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_DNN, E2E_SNSSAI  DNN and S-NSSAI (8 hex digits SST+SD) of the TI request
   E2E_ROB_GPSI, E2E_ROB_DESC, E2E_CAM_GPSI, E2E_CAM_DESC   GPSI and flow description per flow (lib/common.sh)
   E2E_POLICY           rules (default) | stay (no action, for a control run)
+  E2E_DELAY_RULE       min (default) | share: the C1 and C4 rules (policy.py; share = the rules before 8 Dec)
+  E2E_T0               start time of the timeline (epoch s; default: start of the controller): the calibration
+                       runs from E2E_T0 to E2E_T0 + E2E_CAL_S
   Rule values (policy.py; start values: proposal of 8 Dec):
   E2E_C1_LOW_PCT=50    C1: worst robot share within the deadline below this value ...
   E2E_C1_WINDOWS=3     ... in this number of windows in a row: MOVE to PSA-B
@@ -34,6 +37,14 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_C3_MIN_PCT=50    C3: fewer robot replies than this share of the expected number (window / robot interval) ...
   E2E_C3_WINDOWS=2     ... in this number of windows in a row: the exit has a fault
   E2E_ROB_INTERVAL_S=0.01  robot send interval (Core/exp/lib/measure.sh m_robot)
+  Minimum rules (E2E_DELAY_RULE=min; decided by Ali on 8 Dec, notes/phase5-stage5-core-ctrl.md section 8):
+  E2E_CAL_S=20         calibration time: reference = fastest UL and DL one-way delay of robot and probe
+  E2E_MIN_DL_MS=1      C1/C4: DL minimum above (C1) or at most (C4) reference + this value
+  E2E_MIN_UL_MS=3      C1/C4: UL minimum above (C1) or at most (C4) reference + this value
+  E2E_MIN_UL_WIN_S=5   C1: the robot UL minimum is taken over this sliding window (C4: E2E_C4_PROBE_S)
+At the end of the calibration the controller writes one line to its output (input of check V14,
+Core/exp/lib/v14_cal.py):
+  core_ctrl: calibration rob_seq=<lo>-<hi> rob_ul=<ms> rob_dl=<ms> prb_seq=<lo>-<hi> prb_ul=<ms> prb_dl=<ms>
 """
 import os
 import signal
@@ -56,6 +67,10 @@ def env(name, default=None):
     return v
 
 
+def _v(x):
+    return "-" if x is None else f"{x:.3f}"
+
+
 def exit_seen(a, b):
     """Exit of a flow in this window from its packet counts: a, b, ab (both), - (no packets), "" (unknown)."""
     if a is None or b is None:
@@ -75,16 +90,20 @@ def main():
         "cam_dir": env("E2E_CAM_DIR", "ul"),
         "nef_url": env("E2E_NEF_URL", "http://127.0.0.5:8000/3gpp-traffic-influence/v1/e2e-af/subscriptions"),
         "policy": env("E2E_POLICY", "rules"),
+        "delay_rule": env("E2E_DELAY_RULE", "min"),
         "flows": FLOWS,
     }
     for k, d in (("c1_low_pct", "50"), ("c1_windows", "3"), ("c4_high_pct", "70"), ("c4_probe_s", "5"),
                  ("c4_dwell_s", "10"), ("hold_s", "10"), ("confirm_s", "3"), ("fail_block_s", "30"),
-                 ("probe_interval_s", "0.1"), ("c3_min_pct", "50"), ("c3_windows", "2"), ("rob_interval_s", "0.01")):
+                 ("probe_interval_s", "0.1"), ("c3_min_pct", "50"), ("c3_windows", "2"), ("rob_interval_s", "0.01"),
+                 ("cal_s", "20"), ("min_dl_ms", "1"), ("min_ul_ms", "3"), ("min_ul_win_s", "5")):
         cfg[k] = float(env("E2E_" + k.upper(), d))
     cfg["c1_windows"] = int(cfg["c1_windows"])
     cfg["c3_windows"] = int(cfg["c3_windows"])
     if cfg["policy"] not in ("rules", "stay"):
         sys.exit("core_ctrl: E2E_POLICY must be rules or stay")
+    if cfg["delay_rule"] not in ("min", "share"):
+        sys.exit("core_ctrl: E2E_DELAY_RULE must be min or share")
     flows = {f: {"gpsi": env(f"E2E_{f.upper()}_GPSI"), "desc": env(f"E2E_{f.upper()}_DESC"),
                  "dnn": env("E2E_DNN", "internet"), "sst": int(snssai[:2], 16), "sd": snssai[2:].lower()}
              for f in FLOWS}
@@ -108,8 +127,13 @@ def main():
     signal.signal(signal.SIGINT, on_signal)
 
     t_start = time.time()
+    cfg["t0"] = float(os.environ.get("E2E_T0") or t_start)
+    cal_end = cfg["t0"] + cfg["cal_s"]
+    # calibration: fastest UL and DL one-way delay and sequence range of the replies read until cal_end
+    cal = {f: {"ul": None, "dl": None, "lo": None, "hi": None} for f in ("rob", "prb")}
+    ref = None
     print(f"core_ctrl: start {t_start:.3f}, {cfg['duration_s']:.0f} s, window {cfg['window_s']} s, "
-          f"policy {cfg['policy']}", flush=True)
+          f"policy {cfg['policy']}, delay rule {cfg['delay_rule']}, calibration until {cal_end:.3f}", flush=True)
     k = 0
     while stop["sig"] is None:
         k += 1
@@ -125,6 +149,25 @@ def main():
                 "cnt": cnt.read(cfg["window_s"])}
         # the reads of the last c4_probe_s seconds (window edge half a window back: read times vary a little)
         snap["prb_win"] = prb.share_since(t - cfg["c4_probe_s"] + cfg["window_s"] / 2)
+        snap["prb_min_win"] = prb.min_since(t - cfg["c4_probe_s"] + cfg["window_s"] / 2)
+        snap["rob_ul_min_w"] = rob.min_since(t - cfg["min_ul_win_s"] + cfg["window_s"] / 2)[1]
+        if ref is None and t < cal_end + cfg["window_s"] / 2:   # the read just after cal_end has the last packets
+            for f, x in (("rob", snap["rob"]), ("prb", snap["prb"])):
+                c = cal[f]
+                for dr in ("ul", "dl"):
+                    v = x[dr + "_min"]
+                    if v is not None:
+                        c[dr] = v if c[dr] is None else min(c[dr], v)
+                if x["seq_lo"] is not None:
+                    c["lo"] = x["seq_lo"] if c["lo"] is None else min(c["lo"], x["seq_lo"])
+                    c["hi"] = x["seq_hi"] if c["hi"] is None else max(c["hi"], x["seq_hi"])
+        elif ref is None:
+            ref = {"rob_ul": cal["rob"]["ul"], "rob_dl": cal["rob"]["dl"],
+                   "prb_ul": cal["prb"]["ul"], "prb_dl": cal["prb"]["dl"]}
+            print("core_ctrl: calibration " + " ".join(
+                f"{f}_seq={cal[f]['lo']}-{cal[f]['hi']} {f}_ul={_v(cal[f]['ul'])} {f}_dl={_v(cal[f]['dl'])}"
+                for f in ("rob", "prb")), flush=True)
+        snap["ref"] = ref
         for d in policy.decide(snap, state, cfg):
             f, st = d["flow"], state[d["flow"]]
             result = ""
@@ -152,6 +195,10 @@ def main():
                      "prb_n": p["n"], "prb_lost": p["lost"], "prb_ul_p90": p["ul_p90"], "prb_dl_p90": p["dl_p90"],
                      "prb_ul_in": p["ul_in"], "prb_dl_in": p["dl_in"],
                      "prb_win_n": pw[0], "prb_win_in": None if pw[1] is None else min(pw[1], pw[2]),
+                     "rob_dl_min": r["dl_min"], "rob_ul_min_w": snap["rob_ul_min_w"],
+                     "prb_win_ul_min": snap["prb_min_win"][1], "prb_win_dl_min": snap["prb_min_win"][2],
+                     "ref_rob_ul": (ref or {}).get("rob_ul"), "ref_rob_dl": (ref or {}).get("rob_dl"),
+                     "ref_prb_ul": (ref or {}).get("prb_ul"), "ref_prb_dl": (ref or {}).get("prb_dl"),
                      "c1_streak": st.c1_streak, "c3_streak": st.c3_streak,
                      "rule": d["rule"], "action": d["action"], "target": d["target"], "result": result,
                      "reason": d["reason"]})
