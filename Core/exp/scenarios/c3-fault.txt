@@ -1,0 +1,11 @@
+# Core timeline for rule C3 (exit fault), Stage 5 step 3. Start with N9_DELAY_MS=0.
+# 20 s: 10 ms on N9 (C1 moves the robot to PSA-B). 50-70 s: PSA-B N6 link loses all packets (lib/fault.sh).
+# 110 s: N9 back to 0 ms (C4). Expected in mode ctrl: C1 MOVE about 23 s; C3 RETURN about 52 s; PSA-B blocked 30 s;
+# C1 MOVE again about 82 s (PSA-B good again since 70 s); C4 RETURN about 124 s.
+# Baselines on the same timeline: b0 (robot on PSA-A: slow from 20 to 110 s, no fault), static (robot on PSA-B:
+# no replies from 50 to 70 s).
+20 n9 10
+50 fault b on
+70 fault b off
+110 n9 0
+140 end

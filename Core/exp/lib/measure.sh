@@ -165,3 +165,23 @@ m_share() {
           printf "%s=%d %s=%d %s_share_b=%s\n", ca, a, cb, b, substr(ca, 1, length(ca) - 2),
             (a + b > 0) ? sprintf("%.3f", b / (a + b)) : "NA" }' "$1"
 }
+# m_outage <irtt JSON>: longest run of robot packets in a row that are lost or later than 100 ms one-way (UL or DL),
+# as "rob_outage_max_ms=<run length x send interval> rob_outage_pkts=<n>". KPI for rule C3 (Stage 5 step 3): the
+# share within the deadline counts a lost and a late packet the same, but a robot sees a long outage as a stop.
+# The 100 ms limit is a proposal (8 Dec), 10 x the 5QI 82 PDB. In run c3-fault-static-20261208-131700, UL packets sent
+# at 68.6 s arrived about 2 s late (after the end of the fault at 70 s); they count as outage.
+m_outage() {
+  python3 -I - "$1" <<'PY'
+import json, sys
+j = json.load(open(sys.argv[1]))
+rt = j["round_trips"]
+iv = j.get("config", {}).get("params", {}).get("interval", 10e6) / 1e6   # send interval in ms (irtt config.params)
+best = cur = 0
+for r in rt:
+    d = r.get("delay", {})
+    bad = r["lost"] != "false" or max(d.get("send", 0), d.get("receive", 0)) > 100e6
+    cur = cur + 1 if bad else 0
+    best = max(best, cur)
+print(f"rob_outage_max_ms={best * iv:.0f} rob_outage_pkts={best}")
+PY
+}

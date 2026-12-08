@@ -1,0 +1,8 @@
+# Core timeline for rule C1 with a mild slowdown ("mild slowdown" test, decided by Ali on 8 Dec). Start with
+# N9_DELAY_MS=0. 20-70 s: 5 ms on N9. Prediction from run ti-rob-b0-20261208-121343 (robot on PSA-A, 0 ms): with
+# 5 ms more, the worst share within 10 ms per 1 s window is 0 to 99 %, median 52 %, below 50 % in 16 of 35 windows.
+# So PSA-A is near the C1 limit (50 % in 3 windows). The test shows if C1 moves, when, and if it moves back and
+# forth (C4 uses the probe: 70 % for 10 s).
+20 n9 5
+70 n9 0
+120 end

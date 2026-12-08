@@ -31,6 +31,9 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_CONFIRM_S=3      a move must show on the counters within this time, else it failed
   E2E_FAIL_BLOCK_S=30  PSA-B is not a target for this time after a failed move
   E2E_PROBE_INTERVAL_S=0.1  probe send interval (Core/exp/lib/measure.sh m_probe)
+  E2E_C3_MIN_PCT=50    C3: fewer robot replies than this share of the expected number (window / robot interval) ...
+  E2E_C3_WINDOWS=2     ... in this number of windows in a row: the exit has a fault
+  E2E_ROB_INTERVAL_S=0.01  robot send interval (Core/exp/lib/measure.sh m_robot)
 """
 import os
 import signal
@@ -76,9 +79,10 @@ def main():
     }
     for k, d in (("c1_low_pct", "50"), ("c1_windows", "3"), ("c4_high_pct", "70"), ("c4_probe_s", "5"),
                  ("c4_dwell_s", "10"), ("hold_s", "10"), ("confirm_s", "3"), ("fail_block_s", "30"),
-                 ("probe_interval_s", "0.1")):
+                 ("probe_interval_s", "0.1"), ("c3_min_pct", "50"), ("c3_windows", "2"), ("rob_interval_s", "0.01")):
         cfg[k] = float(env("E2E_" + k.upper(), d))
     cfg["c1_windows"] = int(cfg["c1_windows"])
+    cfg["c3_windows"] = int(cfg["c3_windows"])
     if cfg["policy"] not in ("rules", "stay"):
         sys.exit("core_ctrl: E2E_POLICY must be rules or stay")
     flows = {f: {"gpsi": env(f"E2E_{f.upper()}_GPSI"), "desc": env(f"E2E_{f.upper()}_DESC"),
@@ -130,12 +134,12 @@ def main():
                     st.on_b, st.cause, st.last_move_t, st.pending = True, d["rule"], t, ("MOVE", t)
                 else:   # the NEF refused the request: PSA-B is not a target for a time
                     st.blocked_until = t + cfg["fail_block_s"]
-                st.c1_streak, st.c4_good_since = 0, None
+                st.c1_streak, st.c3_streak, st.c4_good_since = 0, 0, None
             elif d["action"] == "RETURN":
                 result = "ok" if nef.delete(f) else "fail"
                 if result == "ok":
                     st.on_b, st.cause, st.last_move_t, st.pending = False, "", t, ("RETURN", t)
-                st.c1_streak, st.c4_good_since = 0, None
+                st.c1_streak, st.c3_streak, st.c4_good_since = 0, 0, None
             pw = snap["prb_win"]
             a = snap["cnt"].get(f"{f}_{flow_dir[f]}_a")
             b = snap["cnt"].get(f"{f}_{flow_dir[f]}_b")
@@ -148,7 +152,7 @@ def main():
                      "prb_n": p["n"], "prb_lost": p["lost"], "prb_ul_p90": p["ul_p90"], "prb_dl_p90": p["dl_p90"],
                      "prb_ul_in": p["ul_in"], "prb_dl_in": p["dl_in"],
                      "prb_win_n": pw[0], "prb_win_in": None if pw[1] is None else min(pw[1], pw[2]),
-                     "c1_streak": st.c1_streak,
+                     "c1_streak": st.c1_streak, "c3_streak": st.c3_streak,
                      "rule": d["rule"], "action": d["action"], "target": d["target"], "result": result,
                      "reason": d["reason"]})
 

@@ -24,6 +24,7 @@
 #   ti-post <rob|cam>   TI request for the flow (AF -> NEF, GPSI of its UE, UDR path, DNAI "edge" = PSA-B)
 #   ti-delete <rob|cam> DELETE of the TI subscription of the flow (back to PSA-A)
 #   n9 <ms>             change the N9 delay I-UPF <-> PSA-A to <ms> (lib/n9delay.sh n9_step; trigger of rule C1)
+#   fault <a|b> <on|off>  100 % packet loss on the N6 link of PSA-A or PSA-B (lib/fault.sh; trigger of rule C3)
 # Checks per run (note section 5; the run is valid only if all pass): V1-V8, V10-V12 (lib/valid.sh); V9 in
 #   mode ctrl only (controller ran to the end, decision log has a row per flow and window, each TI subscription
 #   deleted). A failed V4 (TI data left in the UDR) restarts the core before the next run.
@@ -38,6 +39,7 @@ source "$root/Core/exp/lib/common.sh"
 source "$root/Core/exp/lib/valid.sh"
 source "$root/Core/exp/lib/measure.sh"
 source "$root/Core/exp/lib/n9delay.sh"
+source "$root/Core/exp/lib/fault.sh"
 name=${1:?usage: Core/exp/core-run.sh <scenario name, for example idle>}
 scen="$root/Core/exp/scenarios/$name.txt"
 MODES=${MODES:-b0}
@@ -57,7 +59,7 @@ HUB_INIT='loss ue1 du2 10;loss ue2 du1 10'   # UE1 near DU1, UE2 near DU2 (tools
 [[ -f $scen ]] || { echo "no scenario file $scen"; exit 1; }
 scen_end=$(sed 's/#.*//' "$scen" | awk '$2 == "end" { print $1 }' | tail -1)
 [[ $scen_end =~ ^[0-9]+$ ]] && ((scen_end >= 20)) || { echo "$scen: no line '<s> end' with s >= 20"; exit 1; }
-bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")) || ($2 == "n9" && $3 ~ /^[0-9]+$/))) { print NR": "$0 }')
+bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")) || ($2 == "n9" && $3 ~ /^[0-9]+$/) || ($2 == "fault" && ($3 == "a" || $3 == "b") && ($4 == "on" || $4 == "off")))) { print NR": "$0 }')
 [[ -z $bad ]] || { echo "$scen: unknown steps: $bad"; exit 1; }
 for m in $MODES; do
   case $m in b0 | static | ctrl) ;;
@@ -124,14 +126,14 @@ cleanup() {
   [[ -n $CTRL_PID ]] && { kill -TERM "$CTRL_PID" 2>/dev/null; sleep 2; }
   m_stop_all
   for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # the NEF keeps subscriptions in memory only
-  n9_del; m_chain_del
+  n9_del; fault_del; m_chain_del
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   chown -R "$user": "$out" 2>/dev/null
 }
 trap cleanup EXIT
 
 mkdir -p "$out"
-head="time,scenario,mode,run,valid,why,n9_delay_ms,rt_min,rob_ul_p50,rob_ul_p99,rob_ul_in10,rob_ul_in9,rob_dl_p50,rob_dl_p99,rob_dl_in10,rob_dl_in9,rob_share_b,rob_gap_max_ms,cam_rate_mbps,cam_loss_pct,cam_share_b,ti_post,ti_delete,dir"
+head="time,scenario,mode,run,valid,why,n9_delay_ms,rt_min,rob_ul_p50,rob_ul_p99,rob_ul_in10,rob_ul_in9,rob_dl_p50,rob_dl_p99,rob_dl_in10,rob_dl_in9,rob_share_b,rob_gap_max_ms,rob_outage_ms,cam_rate_mbps,cam_loss_pct,cam_share_b,ti_post,ti_delete,dir"
 [[ -f $sum && $(head -1 "$sum") != "$head" ]] && mv "$sum" "$out/summary-old-$(date +%Y%m%d-%H%M%S).csv"
 [[ -f $sum ]] || echo "$head" >"$sum"
 first_line=$(($(nlines "$sum") + 1))
@@ -202,7 +204,7 @@ run_one() { # <mode> <run number>
       m_probe "$scen_end" "$run/probe-irtt.txt"
       ctrl_start "$scen_end"
     fi
-    while read -r t step f; do
+    while read -r t step f fo; do
       dl=$(awk -v a="$t0" -v t="$t" -v n="$(now)" 'BEGIN { d = a + t - n; printf "%.3f", (d > 0 ? d : 0) }')
       sleep "$dl"
       [[ $step == end ]] && { tend=$(awk -v a="$t0" -v t="$t" 'BEGIN { printf "%.3f", a + t }'); break; }
@@ -212,6 +214,12 @@ run_one() { # <mode> <run number>
         n9) tp=$(now)
             if n9_step "$f" >>"$run/n9-steps.txt" 2>&1; then res="$tp n9 $f ok"
             else res="$tp n9 $f FAILED"; _vres V12 1 "step n9 $f at t=$t failed (n9-steps.txt)" >/dev/null; fi ;;
+        fault) tp=$(now); fx=$f
+            # at "off": the netem counters (packets dropped by the fault) before the qdisc is removed
+            if [[ $fo == on ]]; then fault_set "$fx" >>"$run/fault-steps.txt" 2>&1
+            else fault_show >>"$run/fault-steps.txt" 2>&1; fault_del "$fx" >>"$run/fault-steps.txt" 2>&1; fi &&
+              res="$tp fault $fx $fo ok" ||
+              { res="$tp fault $fx $fo FAILED"; _vres V13 1 "step fault $fx $fo at t=$t failed (fault-steps.txt)" >/dev/null; } ;;
       esac
       echo "  t=$t (at $(awk -v a="$t0" -v n="$(now)" 'BEGIN { printf "%.1f", n - a }') s) $step $f: $res" |
         tee -a "$run/timeline.log"
@@ -220,13 +228,15 @@ run_one() { # <mode> <run number>
     [[ $mode == ctrl ]] && ctrl_wait
     for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # a subscription left open by the timeline
     v12_n9 post "$n9_max"
+    fault_show >"$run/fault-post.txt" 2>&1
     n9_show >"$run/n9-post.txt" 2>&1
     echo "UE1 $(ueip "$UE1_NS" ue1) UE2 $(ueip "$UE2_NS" ue2)" >"$run/ue-ip-after.txt"
     sleep 11   # the hub rt line that covers the end (the hub writes one line per 10 s)
     tail -n +"$((h0 + 1))" "$hub_out" | grep '\[hub\] rt' >"$run/rt.txt"
     m_stop_all
-    n9_del; m_chain_del
+    n9_del; fault_del; m_chain_del
     v12_n9 gone
+    v13_fault
 
     for f in $FLOWS; do
       v5_exit "$run/counters.csv" "$t0" "$f" "$([[ $f == rob ]] && echo ul || echo "$CAM_DIR")" "$(exp_exit "$mode" "$f")" 500
@@ -251,6 +261,7 @@ run_one() { # <mode> <run number>
       echo "whole: $(m_share "$run/counters.csv" rob ul "$t0" "$tend") $(m_share "$run/counters.csv" cam "$CAM_DIR" "$t0" "$tend")"
       # interruption at each TI request and DELETE: robot packets sent from 1 s before to 3 s after
       local j; j=$(sed -n 's/^result: //p' "$run/robot-irtt.txt" | tail -1)
+      [[ -s $j ]] && m_outage "$j" | tr ' ' '\n'
       while read -r tp ev _; do
         [[ -s $j ]] && echo "move $ev at $tp: $(m_gap "$j" "$(awk -v t="$tp" 'BEGIN { printf "%.3f", t - 1 }')" "$(awk -v t="$tp" 'BEGIN { printf "%.3f", t + 3 }')")"
       done < <(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | sort -n)
@@ -271,10 +282,10 @@ run_one() { # <mode> <run number>
   local rtm; rtm=$(sed -n 's/^V6 [A-Z]* hub rt min \([0-9.]*\).*/\1/p' "$VALID_LOG" | head -1)
   local np nd; np=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "POST" && $4 == 201' | wc -l)
   nd=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "DELETE" && $4 == 204' | wc -l)
-  echo "$(date -Is),$name,$mode,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v cam_rate_mbps),$(kpi_v cam_loss_pct),$(share_v "cam_$CAM_DIR"),$np,$nd,$(basename "$run")" >>"$sum"
-  echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul) | camera $(kpi_v cam_rate_mbps) Mbit/s loss $(kpi_v cam_loss_pct) % share B $(share_v "cam_$CAM_DIR") | TI $np/$nd"
+  echo "$(date -Is),$name,$mode,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v rob_outage_max_ms),$(kpi_v cam_rate_mbps),$(kpi_v cam_loss_pct),$(share_v "cam_$CAM_DIR"),$np,$nd,$(basename "$run")" >>"$sum"
+  echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul), longest outage $(kpi_v rob_outage_max_ms) ms | camera $(kpi_v cam_rate_mbps) Mbit/s loss $(kpi_v cam_loss_pct) % share B $(share_v "cam_$CAM_DIR") | TI $np/$nd"
   cp "$root"/results/core/{smf,pcf,nef,udr}.log "$root/results/core/mode" "$root"/results/f1-smoke/ue{1,2}/ue{1,2}.log "$run/" 2>/dev/null
-  n9_del; m_chain_del   # also after a run that was invalid before the timeline
+  n9_del; fault_del; m_chain_del   # also after a run that was invalid before the timeline
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   last_valid=$valid
 }
@@ -290,5 +301,5 @@ for m in $MODES; do
   ((nv < RUNS)) && echo "   mode $m: only $nv of $RUNS valid runs after $k runs"
 done
 echo "== summary (results/core-exp/summary.csv)"
-{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-23 | column -t -s,
+{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-24 | column -t -s,
 echo "== done"

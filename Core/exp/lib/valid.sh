@@ -208,3 +208,16 @@ v12_n9() {
   done
   _vres V12 $ok "$phase (N9_DELAY_MS=$d): ${txt%; }"
 }
+
+# V13 (Stage 5 step 3): no exit fault stays after the run (lib/fault.sh: no "qdisc netem 50:" on the four N6 ends),
+# and each fault step of the timeline worked (a failed step writes "V13 FAIL" in the runner).  v13_fault
+v13_fault() {
+  local x e ns dev left=""
+  for x in a b; do
+    for e in $(fault_ends "$x"); do
+      IFS=: read -r ns dev <<<"$e"
+      ip netns exec "$ns" tc qdisc show dev "$dev" 2>/dev/null | grep -q '^qdisc netem 50:' && left+="$ns/$dev "
+    done
+  done
+  [[ -z $left ]]; _vres V13 $? "exit faults after the run: ${left:-none}"
+}

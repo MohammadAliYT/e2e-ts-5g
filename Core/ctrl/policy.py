@@ -3,7 +3,8 @@
 Design: notes/adr/ADR-001-core-only-controller.md, section 2.4 (rules C1 delay, C2 load, C3 failure,
 C4 return; stability: hysteresis, dwell time, target check, one move per flow per window, confirmation).
 
-Step 2 of Stage 5: rules C1 and C4 for the robot flow. The camera flow has no delay input (C2 comes later): STAY.
+Step 2 of Stage 5: rules C1 and C4 for the robot flow. Step 3: rule C3 (exit fault) for the robot flow.
+The camera flow has no delay input (C2 comes later): STAY.
 
 Decision: dict with flow, action (STAY | MOVE | RETURN), target (a | b | ""), rule ("" or C1, C4), reason.
 MOVE = TI request (POST) to PSA-B; RETURN = DELETE of the TI subscription (back to PSA-A).
@@ -17,6 +18,12 @@ Start values (proposal of 8 Dec; per-window data of the runs of 8 Dec, 1 s windo
   - Probe-like samples (every 10th robot packet, 5 s windows of 50 packets): PSA-A 0 ms lowest 44 %, median
     74 % (first 20 s of the run) and 96-100 % (later); PSA-A 10 ms always 0 %. Real probe on PSA-A with 10 ms
     (idle-ctrl-20261208-123622): always 0 %. Thus C4 at >= 70 % for 10 s gives hysteresis to C1 (50 %).
+C3 (proposal of 8 Dec): fewer than 50 % of the expected robot replies (window / irtt interval = 100) in 2 windows in
+a row. Robot replies per 1 s window in the runs of 8 Dec without a fault: 97 to 103 (idle-ctrl-20261208-123622,
+c1-delay-ctrl-20261208-124912). When the path is cut, irtt writes no line at all (no line for a lost packet), so
+the input is the number of replies, not the loss count. C3 has priority over C1 and C4 and does not wait for the
+hold time (a fault is urgent). On PSA-B: RETURN and block PSA-B for fail_block_s. On PSA-A: MOVE to PSA-B if it is
+not blocked; the move confirmation (counters) catches a fault that is not on the exit (for example the radio).
 """
 
 
@@ -28,6 +35,7 @@ class FlowState:
         self.last_move_t = None     # time of the last MOVE or RETURN that the NEF accepted
         self.pending = None         # (action, time) until the counters confirm the new exit
         self.c1_streak = 0          # windows in a row with the C1 condition
+        self.c3_streak = 0          # windows in a row with the C3 condition
         self.c4_good_since = None   # start time of the C4 condition (probe in budget)
         self.blocked_until = 0.0    # PSA-B blocked as target after a failed move
 
@@ -74,6 +82,19 @@ def _robot(snap, s, cfg):
                     "reason": f"MOVE not confirmed in {cfg['confirm_s']:.0f} s: back to PSA-A, PSA-B blocked "
                               f"{cfg['fail_block_s']:.0f} s"}
         return _stay("rob", f"RETURN not confirmed in {cfg['confirm_s']:.0f} s")
+
+    # C3: too few robot replies on the current exit (fault of the exit)
+    exp_n = cfg["window_s"] / cfg["rob_interval_s"]
+    s.c3_streak = s.c3_streak + 1 if r["n"] < cfg["c3_min_pct"] / 100 * exp_n else 0
+    if s.c3_streak >= cfg["c3_windows"]:
+        why = f"{r['n']} of {exp_n:.0f} replies in {s.c3_streak} windows"
+        if s.on_b:
+            s.blocked_until = t + cfg["fail_block_s"]
+            return {"flow": "rob", "action": "RETURN", "target": "a", "rule": "C3",
+                    "reason": f"{why} on PSA-B: back to PSA-A, PSA-B blocked {cfg['fail_block_s']:.0f} s"}
+        if t >= s.blocked_until:
+            return {"flow": "rob", "action": "MOVE", "target": "b", "rule": "C3", "reason": f"{why} on PSA-A"}
+        return _stay("rob", f"C3 met on PSA-A ({why}), PSA-B blocked for {s.blocked_until - t:.0f} s", "C3")
 
     if not s.on_b:
         # C1: the robot misses the deadline on PSA-A in c1_windows windows in a row
