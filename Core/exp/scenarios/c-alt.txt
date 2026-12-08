@@ -1,0 +1,12 @@
+# Core timeline "each path fails once" (proposal of 8 Dec): at each time at least one exit is good, but no fixed
+# exit is good all the time. Start with N9_DELAY_MS=0.
+# 20-60 s: 10 ms on N9 (PSA-A slow; C1 moves the robot to PSA-B). 60 s: PSA-A good again; the robot stays on
+# PSA-B until C4 (dwell 10 s). 65-85 s: PSA-B N6 link loses all packets (lib/fault.sh; C3 returns the robot to
+# PSA-A, which is good).
+# Expected in mode ctrl: C1 MOVE about 23 s; C3 RETURN about 67 s (about 2 s without replies); PSA-B blocked 30 s.
+# Baselines: b0 (robot on PSA-A: slow from 20 to 60 s), static (robot on PSA-B: no replies from 65 to 85 s).
+20 n9 10
+60 n9 0
+65 fault b on
+85 fault b off
+120 end
