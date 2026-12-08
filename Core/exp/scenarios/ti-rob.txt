@@ -1,0 +1,4 @@
+# Core timeline: one TI move of the robot flow to PSA-B and back (no controller; test of the runner).
+20 ti-post rob
+40 ti-delete rob
+60 end

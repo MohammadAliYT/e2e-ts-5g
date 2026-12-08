@@ -44,3 +44,13 @@ SUBSCRIBERS="imsi-208930000000001 msisdn-0900000001 10.150.0.2/32_5201-5202 128 
 imsi-208930000000002 msisdn-0900000002 10.150.0.2/32_2112-2112 128 82"
 SNSSAI=01010203
 DNN=internet
+# GPSI of the UE of a flow (line <UE number> of $SUBSCRIBERS)
+flow_gpsi() { awk -v n="$(flow_ue "$1")" 'NR == n { print $2 }' <<<"$SUBSCRIBERS"; }
+# flow description of a flow for a TI request (AF -> NEF), in the form of tools/h3-ti-test.sh. Camera: hypothesis
+# (note section 3): the PCF attach patch matches the port range as it matches the robot port; not tested yet.
+flow_desc() {
+  case $1 in
+    rob) echo "permit out ip from $DN_IP/32 2112 to assigned" ;;
+    cam) echo "permit out ip from $DN_IP/32 5201-5202 to assigned" ;;
+  esac
+}

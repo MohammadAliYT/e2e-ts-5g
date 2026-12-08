@@ -105,6 +105,19 @@ m_kpi_camera() {
       printf "cam_rate_mbps=%s\ncam_loss_pct=%s\ncam_jitter_ms=%s\n", r, l, j; f = 1 }
     END { if (!f) print "cam_result=none" }' "$1"
 }
+# m_gap <irtt JSON> <from epoch> <to epoch>: for the robot packets sent in the window: "gap_ms=<longest time
+# between two received replies> lost=<lost packets> n=<packets>" (irtt round_trips: client send and receive wall
+# time in ns; lost = "true", "true_up" or "true_down"). Use: the interruption at a move (TI request or DELETE).
+m_gap() {
+  python3 -I - "$1" "$2" "$3" <<'EOF'
+import json, sys
+f, t0, t1 = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+rt = [r for r in json.load(open(f))["round_trips"] if t0 <= r["timestamps"]["client"]["send"]["wall"] / 1e9 <= t1]
+rx = sorted(r["timestamps"]["client"]["receive"]["wall"] / 1e9 for r in rt if r["lost"] == "false")
+gap = max((b - a for a, b in zip(rx, rx[1:])), default=float("nan"))
+print(f"gap_ms={gap * 1000:.1f} lost={sum(r['lost'] != 'false' for r in rt)} n={len(rt)}")
+EOF
+}
 # m_share <counters file> <flow> <dir> <from epoch> <to epoch>: packets on A and B in the window and the share
 # on PSA-B, as "<flow>_<dir>_a=.. <flow>_<dir>_b=.. <flow>_<dir>_share_b=.." (share "NA" with no packets)
 m_share() {

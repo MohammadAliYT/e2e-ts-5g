@@ -1,0 +1,2 @@
+# Core timeline: no move. Robot (UE2) and camera (UE1) run from t = 0 to the end.
+60 end

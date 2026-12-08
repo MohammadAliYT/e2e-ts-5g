@@ -1,0 +1,5 @@
+# Core timeline: one TI move of the camera flow to PSA-B and back (no controller). Tests the PCF attach patch
+# with the camera filter 5201-5202 (note section 3, hypothesis).
+20 ti-post cam
+40 ti-delete cam
+60 end

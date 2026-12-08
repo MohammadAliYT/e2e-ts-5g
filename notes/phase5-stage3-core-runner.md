@@ -1,6 +1,6 @@
 # Phase 5, Stage 3: core experiment runner and run validity
 
-Status: design approved in principle by Ali on 8 Dec 2026 (folder structure, modes, checks V1–V10, temporary mangle chain). Also approved on 8 Dec: check V11, and a fixed delay with `tc netem` on the N9 link between the I-UPF and PSA-A (section 4.1). Additions made after an approval are marked "(new, not approved)". No code yet.
+Status: design approved in principle by Ali on 8 Dec 2026 (folder structure, modes, checks V1–V10, temporary mangle chain). Also approved on 8 Dec: check V11, and a fixed delay with `tc netem` on the N9 link between the I-UPF and PSA-A (section 4.1). Additions made after an approval are marked "(new, not approved)". Code: `Core/exp/lib/` (common, valid, measure, n9delay) and `Core/exp/test/lib-test.sh`, tested live on 8 Dec; `core-run.sh` is next.
 
 Abbreviations: AF = application function, CN = core network, DN = data network, DNAI = DN access identifier, GPSI = generic public subscription identifier, KPI = key performance indicator, MSISDN = mobile station international subscriber directory number, NEF = network exposure function, NRF = network repository function, PCC = policy and charging control, PCF = policy control function, PDB = packet delay budget, PDR = packet detection rule, PFCP = packet forwarding control protocol, GTP-U = GPRS tunnelling protocol, user plane, GPRS = general packet radio service, PSA = PDU session anchor, PDU = protocol data unit, QER = QoS enforcement rule, QFI = QoS flow identifier, QoS = quality of service, RTT = round-trip time, rt = real-time factor of the RFsim hub, SMF = session management function, SUPI = subscription permanent identifier, TI = traffic influence, TOS = type of service, UDP = user datagram protocol, UDM = unified data management, UDR = unified data repository, UE = user equipment, ULCL = uplink classifier, UPF = user plane function, 5QI = 5G QoS identifier.
 
@@ -86,12 +86,23 @@ ip netns exec e2e-upf tc filter add dev v-upf-core parent 1: protocol ip prio 1 
 
 Placement: `Core/exp/lib/n9delay.sh`. The runner sets the delay after the lab start, writes the value in the run data and removes the `prio` qdisc in the exit trap (as the `E2E_CORE` chain). `RAN/interfaces/netns.sh` does not change.
 
-Hypotheses (the pre-test in section 10 decides):
+Hypotheses, confirmed by the pre-test of 8 Dec (section 10, step 4; `results/core-exp/libtest-20261208-113008`):
 
-- The GTP-U packets of gtp5g go through the qdisc of the veth.
-- The GTP-U packets have no IP options. The `u32` match `ip dport` needs a 20-byte IP header.
+- The GTP-U packets of gtp5g go through the qdisc of the veth. Confirmed: the netem class sent 3908 packets on the I-UPF end (robot UL, about 40 s on PSA-A at 100 packets/s) and 10162 packets on the PSA-A end (robot DL and camera DL).
+- The GTP-U packets have no IP options. The `u32` match `ip dport` needs a 20-byte IP header. Confirmed: the netem class sent packets (see above), and the robot delay on PSA-A increased by 10 ms (below).
+- The filter does not delay PFCP. Confirmed: PFCP heartbeat request to response time 0.078 ms mean, 0.113 ms max at PSA-A (7 heartbeats); I-UPF 0.079 ms, PSA-B 0.106 ms.
 
 Delay value (new, not approved): 10 ms one-way in each direction (RTT on PSA-A about 20 ms longer).
+
+Result of the pre-test with 10 ms (irtt one-way delay of the robot flow, p50; in brackets the 0 ms values of `results/h3/20261207-223822-udr`):
+
+| Path | UL p50 | DL p50 | Within 10 ms UL / DL |
+|---|---|---|---|
+| PSA-A before the TI | 16.21 ms (6.06) | 13.58 ms (3.63) | 0.0 % / 0.0 % |
+| PSA-B during the TI | 5.92 ms (5.16) | 3.61 ms (3.60) | 92.3 % / 99.4 % |
+| PSA-A after the TI | 15.72 ms (4.88) | 13.55 ms (3.65) | 0.1 % / 0.1 % |
+
+The delay on PSA-A increased by about 10 ms in each direction. The delay on PSA-B did not change.
 
 - TS 23.501 Table 5.7.4-1, NOTE 7: a UPF "close" to the 5G-AN is at "roughly 10 ms". NOTE 4 (5QI 82) uses a CN PDB of 1 ms, as an edge site (PSA-B). Hypothesis: the text is as in the official 3GPP version. It was read on a mirror of v20.2.0. Check: compare with the official TS 23.501 version that the thesis cites.
 - Measurement with 0 ms (H3 runs, irtt, client and server on the same host clock, so one-way values are correct). Run `results/h3/20261207-223822-udr`, robot one-way delay p50 / p99: PSA-A before the TI UL 6.06 / 19.09 ms, DL 3.63 / 5.55 ms; PSA-B UL 5.16 / 15.94 ms, DL 3.60 / 5.15 ms; PSA-A after the TI UL 4.88 / 15.73 ms, DL 3.65 / 5.38 ms. At 0 ms the two paths are the same.
@@ -111,7 +122,7 @@ A run is valid only if all checks pass. The runner repeats an invalid run, at mo
 | V4 | No traffic influence data in the UDR at the run start (`applicationData.influenceData` count = 0). If the count is not 0: restart the core and repeat the run. | `Core/run-core.sh:72-75` removes the data only at core start. Run `results/h3/20261207-230136-gpsi-preuse`: stored data moved the robot flow from t = 0. |
 | V5 | Each flow is on its expected exit (section 4) in the first 10 s of the timeline: 80 % or more of its packets. | pass rule of `tools/core-precheck.sh:16`. `core-precheck.sh` does not run in mode `static` (`:24-31`). |
 | V6 | hub rt ≥ 0.98 during the timeline. | test plan D11; `tools/scenario.sh:332-333` |
-| V7 | Session kept: the same UE IP addresses before and after; no PFCP session establishment to the I-UPF (10.100.0.11) during the timeline. | `tools/h3-ti-test.sh` (IP check). Hypothesis for the PFCP part: a new PDU session starts with a session establishment at the I-UPF (SMF log "Add PSAAndULCL" at session start). The first dry run decides. |
+| V7 | Session kept: the same UE IP addresses before and after; no PFCP session establishment to the I-UPF (10.100.0.11) during the timeline. | `tools/h3-ti-test.sh` (IP check). Hypothesis for the PFCP part: a new PDU session starts with a session establishment at the I-UPF (SMF log "Add PSAAndULCL" at session start). Pre-test of 8 Dec: a TI move gives no establishment at the I-UPF (only one at PSA-B), so the check does not fail on a move. A session start in the timeline was not tested yet. |
 | V8 | The irtt result and the iperf3 result exist. Different from `tools/scenario.sh` (an irtt failure keeps a run valid there), because the flow KPIs are the result here. | `tools/urllc.sh`, `tools/traffic.sh` result lines |
 | V9 | Mode `ctrl`: the controller runs until the end; its decision log exists; each TI request it made has a DELETE with answer 204; the V4 count is 0 after it stops. | The NEF keeps its subscriptions in memory only (`Core/run-core.sh:73-74`). |
 | V10 | Radio fixed: 0 handovers, 0 RRC re-establishments, the same serving DU at the start and at the end. | same log lines as `tools/scenario.sh:96-101` and `:314-315` |
@@ -122,7 +133,7 @@ Option `PRECHECK=full`: once for each batch, before the first run, the 8-path pr
 
 ## 6. Measurements
 
-- Per-flow counters (approved): the runner adds a temporary mangle chain `E2E_CORE` in the DN namespace. It has one rule for each flow (robot UDP 2112, camera UDP 5201-5202), each exit (`v-dn-a`, `v-dn-b`) and each direction: 8 rules. The exit trap removes the chain. `RAN/interfaces/netns.sh` does not change. Reason: the present DN counters count each exit for all flows together (`tools/h3-ti-test.sh`, sampler), so the share of one flow cannot be read when both flows use the same exit.
+- Per-flow counters (approved): the runner adds temporary mangle chains in the DN namespace. They have one rule for each flow (robot UDP 2112, camera UDP 5201-5202), each exit (`v-dn-a`, `v-dn-b`) and each direction: 8 rules. The exit trap removes the chains. Two chains, not one: `iptables(8)` allows `-i` only in INPUT, FORWARD and PREROUTING, and `-o` only in FORWARD, OUTPUT and POSTROUTING. Thus `E2E_CORE_UL` (jump from PREROUTING) has the uplink rules and `E2E_CORE_DL` (jump from POSTROUTING) has the downlink rules (`Core/exp/lib/measure.sh`). `RAN/interfaces/netns.sh` does not change. Reason: the present DN counters count each exit for all flows together (`tools/h3-ti-test.sh`, sampler), so the share of one flow cannot be read when both flows use the same exit.
 - N4 capture (UDP 8805, small): input for V7 and for the time of each move (PFCP message to PSA-B).
 - Robot packet capture is optional (short snaplen), as in `tools/h3-ti-test.sh`. Camera: counters only.
 
@@ -141,9 +152,12 @@ Steering: share of each flow on PSA-B; time from each TI request to the first pa
 
 ## 8. Open points
 
-1. Timeline content: the load steps and the triggers of rules C1–C4. Proposed form: `at <s> <step>`. The steps are decided with the controller in Stage 4/5. Until then: one `idle` timeline to test the checks.
-2. Delay of the central path: decided by Ali on 8 Dec, netem on N9 (section 4.1). Open: the delay value (10 ms proposed).
-3. MSISDN provisioning: a setup step in `Core/exp/` sets the GPSI of each UE (the GPSI path of the NEF needs it). Today the GPSIs come from a one-time command of 7 Dec.
+1. Timeline content: the steps that trigger the core rules C1 (delay), C2 (load), C3 (failure) and C4 (return) of the Stage 1 design. The step form is `<s> <step>` (`Core/exp/core-run.sh`, steps `end`, `ti-post`, `ti-delete`). The steps for C1–C4 are decided with the controller in Stage 4/5 (ADR). Timelines now: `idle` (no move) and `ti-rob` (one TI move at fixed times, to test the runner).
+2. Delay of the central path: decided by Ali on 8 Dec, netem on N9 (section 4.1). Open: decision on the value. Proposal: 10 ms. The pre-test and the runs of 8 Dec show that with 10 ms the robot flow misses 10 ms on PSA-A for all packets and meets it on PSA-B for 99 % (DL) and 92 % to 95 % (UL).
+3. MSISDN provisioning: `Core/exp/setup-gpsi.sh` sets the GPSI of each UE from `lib/common.sh` (`SUBSCRIBERS`) and shows the result. Check V11 makes sure that the GPSIs are correct before each run.
+4. Move gap (new, 8 Dec, `ti-rob`, 10 ms): the longest time between two robot replies is 27.0 ms at the TI request (PSA-A to PSA-B) and 61.2 ms at the DELETE (PSA-B to PSA-A), no lost packets. Hypothesis: the move back to the longer path adds about 20 ms RTT, so the first replies on PSA-A come later. Check: `ti-rob` with `N9_DELAY_MS=0` (the "cost of a move" case).
+5. Camera TI (section 3): timeline `ti-cam` (TI request for the camera filter at 20 s, DELETE at 40 s). Expected: camera share on PSA-B about 0.33, robot stays on PSA-A.
+6. KPI deadline (section 7): decision on 10 ms main plus 9 ms second column. `summary.csv` has both columns now.
 
 ## 9. Lab limits (differences from a real 3GPP deployment)
 
@@ -192,6 +206,14 @@ Stock behaviour seen in the H3 runs (not changed):
 ## 10. Test plan (after approval of the code; no lab run before)
 
 1. `bash -n`, then a dry run of each check on the saved H3 folders: V4 must find the state of the `gpsi-preuse` run; V5 must see PSA-B for the robot flow in that run.
-2. One `b0` run and one `static` run on a fresh lab. Expected: both valid; robot on PSA-A, then on PSA-B; camera on PSA-A in both.
-3. One run with TI data left in the UDR on purpose. Expected: V4 marks the run invalid; the core restarts; the repeated run is valid.
-4. N9 delay pre-test, one `b0` run with 10 ms and one TI request. Expected: the PFCP heartbeat request to response time at PSA-A in the N4 capture stays below 1 ms; the robot RTT on PSA-A is about 20 ms longer than at 0 ms; on PSA-B it does not change; V12 passes.
+2. One `b0` run and one `static` run on a fresh lab. Expected: both valid; robot on PSA-A, then on PSA-B; camera on PSA-A in both. Done on 8 Dec (`Core/exp/core-run.sh idle`, `N9_DELAY_MS=10`), both valid:
+
+   | Run | rt min | Robot UL / DL p50 | Robot within 10 ms UL / DL | Robot share PSA-B | Camera rate, loss, share PSA-B |
+   |---|---|---|---|---|---|
+   | `idle`, b0 | 0.989 | 15.5 / 13.6 ms | 0.0 / 0.0 % | 0.000 | 1.00 Mbit/s, 0.00 %, 0.000 |
+   | `idle`, static | 0.990 | 5.7 / 3.6 ms | 93.8 / 99.6 % | 1.000 | 1.00 Mbit/s, 0.00 %, 0.000 |
+   | `ti-rob`, b0 | 0.986 | 14.6 / 12.9 ms | 31.5 / 33.1 % | 0.336 | 1.00 Mbit/s, 0.00 %, 0.000 |
+
+   The core restarted at each mode change. V12 "gone" passed after each run.
+3. One run with TI data left in the UDR on purpose. Expected: V4 marks the run invalid; the core restarts; the repeated run is valid. Done on 8 Dec: run 1 "V4 FAIL start: influenceData count 1", invalid, no timeline; run 2 after the core restart: V4 count 0, valid.
+4. N9 delay pre-test, one `b0` run with 10 ms and one TI request. Expected: the PFCP heartbeat request to response time at PSA-A in the N4 capture stays below 1 ms; the robot RTT on PSA-A is about 20 ms longer than at 0 ms; on PSA-B it does not change; V12 passes. Done on 8 Dec with `Core/exp/test/lib-test.sh 10 60`: all checks V1–V12 passed (18 lines), results in section 4.1.
