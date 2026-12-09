@@ -1,0 +1,11 @@
+# Core timeline (test T3, notes/phase5-stage5-two-flow.md section 2): the tbf rate limit gives the configured rate.
+# Run in mode b0 with CAM_RATE=8M (high load) and CAM_RATE=4M (normal load). Limit 6 Mbit/s on PSA-B N6 (lib/rate.sh).
+#   20-50 s camera on PSA-B: 8M -> delivered 6.0 Mbit/s +- 5 % (counters x 1200 bytes); 4M -> 4.0 Mbit/s, no loss.
+#   35-50 s robot also on PSA-B (B/B): 8M -> robot UL delay rises (queue up to 50 ms); 4M -> no change.
+10 rate b 6
+20 ti-post cam
+35 ti-post rob
+50 ti-delete rob
+55 ti-delete cam
+60 rate b off
+70 end

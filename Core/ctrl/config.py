@@ -11,7 +11,7 @@ FLOWS = ("rob", "cam")
 # rule values (name, default); the variable is E2E_<NAME>
 _NUM = (("c1_low_pct", "50"), ("c1_windows", "3"), ("c4_high_pct", "70"), ("c4_probe_s", "5"),
         ("c4_dwell_s", "10"), ("hold_s", "10"), ("confirm_s", "3"), ("fail_block_s", "30"),
-        ("probe_interval_s", "0.1"), ("c3_min_pct", "50"), ("c3_windows", "2"), ("rob_interval_s", "0.01"),
+        ("probe_interval_s", "0.02"), ("c3_min_pct", "50"), ("c3_windows", "2"), ("rob_interval_s", "0.01"),
         ("cal_s", "20"), ("min_dl_ms", "1"), ("min_ul_ms", "3"), ("min_ul_win_s", "5"))
 
 

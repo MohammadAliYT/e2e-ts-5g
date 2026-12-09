@@ -13,8 +13,9 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 rev=${1:?usage: refactor_check.sh <rev> <run folder>...}; shift
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/old"
-for f in $(git -C "$root" ls-tree --name-only "$rev" Core/ctrl/ | grep '\.py$'); do
-  git -C "$root" show "$rev:$f" >"$tmp/old/$(basename "$f")"
+for f in $(git -C "$root" ls-tree -r --name-only "$rev" Core/ctrl/ | grep '\.py$' | grep -v '^Core/ctrl/test/'); do
+  mkdir -p "$tmp/old/$(dirname "${f#Core/ctrl/}")"
+  git -C "$root" show "$rev:$f" >"$tmp/old/${f#Core/ctrl/}"
 done
 same=0 diff=0 live_ok=0 live_bad=0 r=""
 acts() { grep -v '^#' "$1" | python3 -I -c '

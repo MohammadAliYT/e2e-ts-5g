@@ -73,7 +73,8 @@ m_n4_start() {
 # Robot and probe: irtt from UE2 (Stage 5, decided by Ali on 8 Dec: the runner starts irtt itself, without -q, so
 # that the controller input and the KPIs come from the same packets; tools/urllc.sh does not change).
 #   Robot: to $DN_IP:2112, 227-byte payload every 10 ms (as tools/urllc.sh:6, the 5QI 82 flow).
-#   Probe: to $DN_IP:2113, 227-byte payload every 100 ms. No flow rule and no TI filter has port 2113, so the probe
+#   Probe: to $DN_IP:2113, 227-byte payload every $PROBE_MS ms (default 20; 100 before 9 Dec: decided by Ali on 9 Dec,
+#     notes/phase5-stage5-core-ctrl.md section 10). No flow rule and no TI filter has port 2113, so the probe
 #     always goes through PSA-A (default PDR). Input of rule C4: delay of PSA-A while the robot is on PSA-B.
 # Files, with <p> = <output file> without the extension "-irtt.txt" (for example <run>/robot):
 #   <p>-live.txt   irtt output, one line per reply "seq=<n> rtt=<d> rd=<DL one-way> sd=<UL one-way> ipdv=<d>"
@@ -83,7 +84,8 @@ m_n4_start() {
 # --wait=3s: as tools/scenario.sh:173-178 (a signal in the default wait makes irtt 0.9.0 exit without a JSON).
 # One-way delays are correct: client and server use the same host clock.
 m_robot() { _m_irtt "$UE2_NS" ue2 2112 10ms "$1" "$2" & M_ROB_PID=$!; M_PIDS+=($!); }
-m_probe() { _m_irtt "$UE2_NS" ue2 2113 100ms "$1" "$2" & M_PRB_PID=$!; M_PIDS+=($!); }
+PROBE_MS=${PROBE_MS:-20}
+m_probe() { _m_irtt "$UE2_NS" ue2 2113 "${PROBE_MS}ms" "$1" "$2" & M_PRB_PID=$!; M_PIDS+=($!); }
 _m_irtt() { # <UE namespace> <UE device> <DN port> <interval> <seconds> <output file>
   local p=${6%-irtt.txt} rc
   {

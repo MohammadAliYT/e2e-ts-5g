@@ -1,0 +1,8 @@
+# Core timeline (test T2, notes/phase5-stage5-two-flow.md section 2): both flows on PSA-B at the same time (B/B).
+# Two TI subscriptions (robot: UE2, camera: UE1) are open from 30 s to 50 s. Run in mode b0 (no controller).
+# Expected: robot share on PSA-B about 30/80 = 0.375, camera about 0.375; V7 (same UE IP), V9-like TI 2/2.
+20 ti-post rob
+30 ti-post cam
+50 ti-delete rob
+60 ti-delete cam
+80 end

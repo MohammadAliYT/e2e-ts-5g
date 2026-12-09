@@ -231,3 +231,16 @@ v13_fault() {
   done
   [[ -z $left ]]; _vres V13 $? "exit faults after the run: ${left:-none}"
 }
+
+# V15 (rate step, lib/rate.sh): each rate step worked (a failed step calls _vres V15 1 at the step), and no rate limit
+# stays after the run.
+v15_rate() {
+  local x e ns dev left=""
+  for x in a b; do
+    for e in $(fault_ends "$x"); do
+      IFS=: read -r ns dev <<<"$e"
+      ip netns exec "$ns" tc qdisc show dev "$dev" 2>/dev/null | grep -q '^qdisc tbf 60:' && left+="$ns/$dev "
+    done
+  done
+  [[ -z $left ]]; _vres V15 $? "rate limits after the run: ${left:-none}"
+}

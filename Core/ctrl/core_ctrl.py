@@ -41,7 +41,7 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_HOLD_S=10        no new move of a flow for this time after its last move
   E2E_CONFIRM_S=3      a move must show on the counters within this time, else it failed
   E2E_FAIL_BLOCK_S=30  PSA-B is not a target for this time after a failed move
-  E2E_PROBE_INTERVAL_S=0.1  probe send interval (Core/exp/lib/measure.sh m_probe)
+  E2E_PROBE_INTERVAL_S=0.02 probe send interval (Core/exp/lib/measure.sh m_probe, PROBE_MS; 0.1 before 9 Dec)
   E2E_C3_MIN_PCT=50    C3: fewer robot replies than this share of the expected number (window / robot interval) ...
   E2E_C3_WINDOWS=2     ... in this number of windows in a row: the exit has a fault
   E2E_ROB_INTERVAL_S=0.01  robot send interval (Core/exp/lib/measure.sh m_robot)
