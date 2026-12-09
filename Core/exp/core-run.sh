@@ -10,6 +10,7 @@
 # Settings (environment variables):
 #   MODES        modes to run (default "b0"), note section 4:
 #                b0 = ULCL core, no UE routing: all flows on PSA-A
+#                edge = both flows on PSA-B (Core/config/uerouting.edge.yaml; notes/phase5-stage5-two-flow.md section 8)
 #                static = ULCL core with Core/config/uerouting.static.yaml: robot on PSA-B, camera on PSA-A
 #                ctrl = as b0, and the core controller Core/ctrl/core_ctrl.py (AF) runs during the timeline and
 #                       decides (Stage 5, notes/adr/ADR-001-core-only-controller.md); also the probe flow (UE2 ->
@@ -25,6 +26,8 @@
 #   CAM_DIR, CAM_RATE  camera flow direction and rate (default ul, 1M; tools/traffic.sh ue1). ul: a downlink-only flow does not move with TI (note section 8, item 5)
 #   SETTLE_S     seconds from the lab start to the timeline start (default 5)
 #   PROBE_MS     probe send interval in ms, mode ctrl (default 20; lib/measure.sh m_probe)
+#   RATE_B_MBIT  rate limit (tbf, lib/rate.sh) on the N6 link of PSA-B for the whole run, in Mbit/s (default: none);
+#                set before t0 (as N9_DELAY_MS) and removed after the run. Two-flow timelines: 6 (note section 5).
 #   HUB_INIT     hub path-loss commands at lab start (default 'loss ue1 du2 40;loss ue2 du1 40', Phase 5 decision of
 #                9 Dec: no UL interference between the cells; RAN runs and tools/lab-up.sh keep 10 dB)
 # Scenario file: one step per line "<time s> <step>"; "#" starts a comment. Steps:
@@ -35,6 +38,9 @@
 #   fault <a|b> <on|off>  100 % packet loss on the N6 link of PSA-A or PSA-B (lib/fault.sh; trigger of rule C3)
 #   rate <a|b> <Mbit/s|off>  rate limit (tbf) on the N6 link of PSA-A or PSA-B (lib/rate.sh; trigger of rule C2).
 #                       Not in the same timeline as "fault" for the same exit (same root qdisc).
+#   cam-load <Mbit/s|off>  second camera stream: UDP UL from UE1 to DN port 5201 (in the camera filter 5201-5202,
+#                       so it moves with the camera TI and the counters count it as camera); "off" stops it. Load
+#                       step of rule C2 (note section 5).
 # Checks per run (note section 5; the run is valid only if all pass): V1-V8, V10-V12 (lib/valid.sh); V9 in
 #   mode ctrl only (controller ran to the end, decision log has a row per flow and window, each TI subscription
 #   deleted) and V14 in mode ctrl only (calibration window of the controller clean: lib/v14_cal.py). A failed V4
@@ -73,15 +79,17 @@ HUB_INIT=${HUB_INIT:-'loss ue1 du2 40;loss ue2 du1 40'}
 [[ -f $scen ]] || { echo "no scenario file $scen"; exit 1; }
 scen_end=$(sed 's/#.*//' "$scen" | awk '$2 == "end" { print $1 }' | tail -1)
 [[ $scen_end =~ ^[0-9]+$ ]] && ((scen_end >= 20)) || { echo "$scen: no line '<s> end' with s >= 20"; exit 1; }
-bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")) || ($2 == "n9" && $3 ~ /^[0-9]+$/) || ($2 == "fault" && ($3 == "a" || $3 == "b") && ($4 == "on" || $4 == "off")) || ($2 == "rate" && ($3 == "a" || $3 == "b") && ($4 == "off" || $4 ~ /^[0-9]+(\.[0-9]+)?$/)))) { print NR": "$0 }')
+bad=$(sed 's/#.*//' "$scen" | awk 'NF && !($1 ~ /^[0-9.]+$/ && ($2 == "end" || (($2 == "ti-post" || $2 == "ti-delete") && ($3 == "rob" || $3 == "cam")) || ($2 == "n9" && $3 ~ /^[0-9]+$/) || ($2 == "fault" && ($3 == "a" || $3 == "b") && ($4 == "on" || $4 == "off")) || ($2 == "rate" && ($3 == "a" || $3 == "b") && ($4 == "off" || $4 ~ /^[0-9]+(\.[0-9]+)?$/)) || ($2 == "cam-load" && ($3 == "off" || $3 ~ /^[0-9]+(\.[0-9]+)?$/)))) { print NR": "$0 }')
 [[ -z $bad ]] || { echo "$scen: unknown steps: $bad"; exit 1; }
-both=$(sed 's/#.*//' "$scen" | awk '$2 == "fault" { f[$3] = 1 } $2 == "rate" { r[$3] = 1 } END { for (x in f) if (x in r) print x }')
+both=$(sed 's/#.*//' "$scen" | awk -v rb="${RATE_B_MBIT:-}" 'BEGIN { if (rb != "") r["b"] = 1 } $2 == "fault" { f[$3] = 1 } $2 == "rate" { r[$3] = 1 } END { for (x in f) if (x in r) print x }')
 [[ -z $both ]] || { echo "$scen: fault and rate for the same exit ($both): same root qdisc (lib/rate.sh)"; exit 1; }
 for m in $MODES; do
-  case $m in b0 | static | ctrl | ctrl-min | ctrl-share) ;;
-    *) echo "unknown mode: $m (b0, static, ctrl, ctrl-min, ctrl-share)"; exit 1 ;; esac
+  case $m in b0 | static | edge | ctrl | ctrl-min | ctrl-share) ;;
+    *) echo "unknown mode: $m (b0, static, edge, ctrl, ctrl-min, ctrl-share)"; exit 1 ;; esac
 done
 [[ $N9_DELAY_MS =~ ^[0-9]+$ ]] || { echo "N9_DELAY_MS: whole ms"; exit 1; }
+RATE_B_MBIT=${RATE_B_MBIT:-}
+[[ -z $RATE_B_MBIT || $RATE_B_MBIT =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "RATE_B_MBIT: Mbit/s"; exit 1; }
 [[ $PROBE_MS =~ ^[1-9][0-9]*$ ]] || { echo "PROBE_MS: whole ms > 0"; exit 1; }
 # largest N9 delay of the run (start value or a step "n9 <ms>"): V12 post expects netem packets if it is > 0
 # time of the first step that is not "end" (V14 item a: no step in the calibration window of the controller)
@@ -89,6 +97,8 @@ first_step=$(sed 's/#.*//' "$scen" | awk '$1 ~ /^[0-9.]+$/ && $2 != "end" { prin
 first_step=${first_step:-$scen_end}
 n9_max=$(sed 's/#.*//' "$scen" | awk -v m="$N9_DELAY_MS" '$2 == "n9" && $3 > m { m = $3 } END { print m }')
 [[ $CAM_DIR == dl || $CAM_DIR == ul ]] || { echo "CAM_DIR: dl or ul"; exit 1; }
+# cam-load uses DN port 5201, the port of the camera with CAM_DIR=dl (tools/traffic.sh:16)
+[[ $CAM_DIR == ul ]] || ! sed 's/#.*//' "$scen" | awk '$2 == "cam-load"' | grep -q . || { echo "step cam-load needs CAM_DIR=ul"; exit 1; }
 
 now() { date +%s.%N | cut -c1-14; }
 nlines() { local n; n=$(wc -l <"$1" 2>/dev/null); echo "${n:-0}"; }
@@ -128,6 +138,7 @@ ctrl_start() { # <seconds> <t0> <delay rule min|share>
     E2E_NEF_URL="$nef" E2E_DNN="$DNN" \
     E2E_SNSSAI="$SNSSAI" E2E_ROB_GPSI="$(flow_gpsi rob)" E2E_ROB_DESC="$(flow_desc rob)" \
     E2E_CAM_GPSI="$(flow_gpsi cam)" E2E_CAM_DESC="$(flow_desc cam)" \
+    E2E_ROB_5QI="$(flow_5qi rob)" E2E_CAM_5QI="$(flow_5qi cam)" \
     python3 -I -B "$root/Core/ctrl/core_ctrl.py" >"$run/ctrl.log" 2>&1 &
   CTRL_PID=$!
 }
@@ -143,9 +154,26 @@ ctrl_wait() {
   [[ $rc -eq 0 ]] && ctrl_end=yes
 }
 
+# second camera stream (step cam-load): UDP UL UE1 -> DN port 5201, 1200-byte payload as tools/traffic.sh; the
+# server serves one client (-1). cam_load <Mbit/s|off> [seconds]: a new value replaces the running stream.
+CAMLOAD_PID=""
+cam_load() {
+  local ip
+  if [[ -n $CAMLOAD_PID ]]; then kill -INT "$CAMLOAD_PID" 2>/dev/null; wait "$CAMLOAD_PID" 2>/dev/null; CAMLOAD_PID=""; fi
+  [[ $1 == off ]] && return 0
+  ip=$(ueip "$UE1_NS" ue1); [[ -n $ip ]] || return 1
+  ip netns exec "$DN_NS" pkill -f "iperf3 -s -p 5201" 2>/dev/null
+  ip netns exec "$DN_NS" iperf3 -s -p 5201 -1 -D || return 1
+  sleep 0.3
+  ip netns exec "$UE1_NS" iperf3 -c "$DN_IP" -p 5201 -B "$ip" -u -b "${1}M" -t "$2" -l 1200 -J \
+    >"$run/cam-load-$(date +%H%M%S).json" 2>&1 &
+  CAMLOAD_PID=$!; M_PIDS+=($!)
+}
+
 cleanup() {
   local f
   [[ -n $CTRL_PID ]] && { kill -TERM "$CTRL_PID" 2>/dev/null; sleep 2; }
+  CAMLOAD_PID=""
   m_stop_all
   for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # the NEF keeps subscriptions in memory only
   n9_del; fault_del; rate_del; m_chain_del
@@ -155,7 +183,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$out"
-head="time,scenario,mode,run,valid,why,n9_delay_ms,rt_min,rob_ul_p50,rob_ul_p99,rob_ul_in10,rob_ul_in9,rob_dl_p50,rob_dl_p99,rob_dl_in10,rob_dl_in9,rob_share_b,rob_gap_max_ms,rob_outage_ms,cam_rate_mbps,cam_loss_pct,cam_share_b,ti_post,ti_delete,dir"
+head="time,scenario,mode,run,valid,why,n9_delay_ms,rt_min,rob_ul_p50,rob_ul_p99,rob_ul_in10,rob_ul_in9,rob_dl_p50,rob_dl_p99,rob_dl_in10,rob_dl_in9,rob_share_b,rob_gap_max_ms,rob_outage_ms,cam_tput_mbps,cam_core_loss_pct,cam_share_b,moves_rob,moves_cam,ti_post,ti_delete,rate_b_mbit,dir"
 [[ -f $sum && $(head -1 "$sum") != "$head" ]] && mv "$sum" "$out/summary-old-$(date +%Y%m%d-%H%M%S).csv"
 [[ -f $sum ]] || echo "$head" >"$sum"
 first_line=$(($(nlines "$sum") + 1))
@@ -163,7 +191,7 @@ first_line=$(($(nlines "$sum") + 1))
 # Lab start for one run: <mode> <log file>. lab-up.sh starts the core if it does not run (CORE_MODE and UEROUTING
 # go to Core/run-core.sh: tools/lab-up.sh:49-51).
 lab_up() {
-  local ur=""; [[ $1 == static ]] && ur=uerouting.static.yaml
+  local ur=""; [[ $1 == static ]] && ur=uerouting.static.yaml; [[ $1 == edge ]] && ur=uerouting.edge.yaml
   CORE_MODE=ulcl UEROUTING="$ur" SMF_LEVEL=warn A3_MODE=none HUB_DUS=2 HUB_UES=2 HUB_INIT="$HUB_INIT" LAB_MODE=hub \
     "$root/tools/lab-up.sh" >"$2" 2>&1
 }
@@ -174,13 +202,13 @@ run_one() { # <mode> <run number>
   local label=$1 rule=""
   # ctrl-min / ctrl-share: mode ctrl with the delay rule of the controller; label = name in run folder and summary
   case $1 in ctrl | ctrl-min) mode=ctrl rule=min label=ctrl-min ;; ctrl-share) mode=ctrl rule=share ;; esac
-  M_ROB_PID="" M_CAM_PID="" M_PRB_PID="" CTRL_PID=""
+  M_ROB_PID="" M_CAM_PID="" M_PRB_PID="" CTRL_PID="" CAMLOAD_PID=""
   run="$out/$name-$label-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$run"; cp "$scen" "$run/"
   export VALID_LOG=$run/valid.txt; : >"$VALID_LOG"
   ti_log=$run/ti.log; : >"$ti_log"; ti_sub=()
   {
-    echo "scenario=$name mode=$label run=$k N9_DELAY_MS=$N9_DELAY_MS CAM_DIR=$CAM_DIR CAM_RATE=$CAM_RATE SETTLE_S=$SETTLE_S PROBE_MS=$PROBE_MS HUB_INIT='$HUB_INIT'"
+    echo "scenario=$name mode=$label run=$k N9_DELAY_MS=$N9_DELAY_MS CAM_DIR=$CAM_DIR CAM_RATE=$CAM_RATE SETTLE_S=$SETTLE_S PROBE_MS=$PROBE_MS RATE_B_MBIT=${RATE_B_MBIT:-none} HUB_INIT='$HUB_INIT'"
     echo "git $(sudo -u "$user" git -C "$root" rev-parse --short HEAD)$(sudo -u "$user" git -C "$root" diff --quiet HEAD || echo ' + uncommitted changes')"
   } >"$run/settings.txt"
   echo "== $name, mode $label, run $k: $run"
@@ -211,6 +239,11 @@ run_one() { # <mode> <run number>
     n9_set "$N9_DELAY_MS" >>"$run/n9-pre.txt" 2>&1
     v12_n9 pre "$N9_DELAY_MS"
     n9_show >>"$run/n9-pre.txt" 2>&1
+    if [[ -n $RATE_B_MBIT ]]; then
+      rate_set b "$RATE_B_MBIT" >>"$run/rate-steps.txt" 2>&1 \
+        && _vres V15 0 "start: rate limit PSA-B $RATE_B_MBIT Mbit/s (RATE_B_MBIT)" >/dev/null \
+        || _vres V15 1 "start: rate limit PSA-B $RATE_B_MBIT Mbit/s failed (rate-steps.txt)" >/dev/null
+    fi
     grep -q ' FAIL ' "$VALID_LOG" && valid=no
   fi
 
@@ -252,11 +285,15 @@ run_one() { # <mode> <run number>
             else rate_set "$fx" "$fo" >>"$run/rate-steps.txt" 2>&1; fi &&
               res="$tp rate $fx $fo ok" ||
               { res="$tp rate $fx $fo FAILED"; _vres V15 1 "step rate $fx $fo at t=$t failed (rate-steps.txt)" >/dev/null; } ;;
+        cam-load) tp=$(now)
+            if cam_load "$f" "$(awk -v e="$scen_end" -v t="$t" 'BEGIN { printf "%d", e - t }')"; then res="$tp cam-load $f ok"
+            else res="$tp cam-load $f FAILED"; _vres V8 1 "step cam-load $f at t=$t failed" >/dev/null; fi ;;
       esac
       echo "  t=$t (at $(awk -v a="$t0" -v n="$(now)" 'BEGIN { printf "%.1f", n - a }') s) $step $f: $res" |
         tee -a "$run/timeline.log"
     done < <(sed 's/#.*//' "$scen" | awk '$1 ~ /^[0-9.]+$/' | sort -s -n -k1,1)
     m_wait_traffic
+    cam_load off
     [[ $mode == ctrl ]] && ctrl_wait
     for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # a subscription left open by the timeline
     v12_n9 post "$n9_max"
@@ -293,6 +330,7 @@ run_one() { # <mode> <run number>
       echo "t0=$t0 tend=$tend"
       m_kpi_robot "$run/robot-irtt.txt"
       m_kpi_camera "$run/camera.txt"
+      python3 -I -B "$root/Core/exp/lib/kpi_phases.py" "$run" "$t0" "$tend"
       echo "whole: $(m_share "$run/counters.csv" rob ul "$t0" "$tend") $(m_share "$run/counters.csv" cam "$CAM_DIR" "$t0" "$tend")"
       # interruption at each TI request and DELETE: robot packets sent from 1 s before to 3 s after
       local j; j=$(sed -n 's/^result: //p' "$run/robot-irtt.txt" | tail -1)
@@ -317,8 +355,8 @@ run_one() { # <mode> <run number>
   local rtm; rtm=$(sed -n 's/^V6 [A-Z]* hub rt min \([0-9.]*\).*/\1/p' "$VALID_LOG" | head -1)
   local np nd; np=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "POST" && $4 == 201' | wc -l)
   nd=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "DELETE" && $4 == 204' | wc -l)
-  echo "$(date -Is),$name,$label,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v rob_outage_max_ms),$(kpi_v cam_rate_mbps),$(kpi_v cam_loss_pct),$(share_v "cam_$CAM_DIR"),$np,$nd,$(basename "$run")" >>"$sum"
-  echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul), longest outage $(kpi_v rob_outage_max_ms) ms | camera $(kpi_v cam_rate_mbps) Mbit/s loss $(kpi_v cam_loss_pct) % share B $(share_v "cam_$CAM_DIR") | TI $np/$nd"
+  echo "$(date -Is),$name,$label,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v rob_outage_max_ms),$(kpi_v cam_tput_mbps),$(kpi_v cam_core_loss_pct),$(share_v "cam_$CAM_DIR"),$(kpi_v moves_rob),$(kpi_v moves_cam),$np,$nd,${RATE_B_MBIT:--},$(basename "$run")" >>"$sum"
+  echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul), longest outage $(kpi_v rob_outage_max_ms) ms | camera $(kpi_v cam_tput_mbps) Mbit/s at the DN, core loss $(kpi_v cam_core_loss_pct) %, share B $(share_v "cam_$CAM_DIR") | moves robot $(kpi_v moves_rob) camera $(kpi_v moves_cam) | TI $np/$nd"
   cp "$root"/results/core/{smf,pcf,nef,udr}.log "$root/results/core/mode" "$root"/results/f1-smoke/ue{1,2}/ue{1,2}.log "$run/" 2>/dev/null
   for d in 1 2; do for f in du$d.log nrMAC_stats.log nrL1_stats.log; do t=du$d-$f; [[ $f == du$d.log ]] && t=$f; cp "$root/results/f1-smoke/du$d/$f" "$run/$t" 2>/dev/null; done; done
   n9_del; fault_del; rate_del; m_chain_del   # also after a run that was invalid before the timeline
@@ -337,5 +375,5 @@ for m in $MODES; do
   ((nv < RUNS)) && echo "   mode $m: only $nv of $RUNS valid runs after $k runs"
 done
 echo "== summary (results/core-exp/summary.csv)"
-{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-24 | column -t -s,
+{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-27 | column -t -s,
 echo "== done"

@@ -1,0 +1,34 @@
+info:
+  version: 1.0.7
+  description: Routing information for UE - e2e-ts phase 5 (CORE_MODE=ulcl), mode edge (both flows at the edge)
+
+# Mode edge (notes/phase5-stage5-two-flow.md section 8): robot (UE2) and camera (UE1) via PSA-B (B/B), no change at
+# run time. One group with both UEs (a group can have several members: upstream/free5gc/config/multiUPF/uerouting.yaml).
+# specificPath selects by destination address only: smf v1.4.6 ignores DestinationPort (the condition at
+# internal/sbi/processor/ulcl_procedure.go:233-234 is inverted: the ports are set only when ParsePorts fails).
+# So all UE1 and UE2 traffic to the DN server goes via PSA-B: the robot, the probe and the camera flow.
+ueRoutingInfo:
+  EDGE:
+    members:
+      - imsi-208930000000001
+      - imsi-208930000000002
+    topology:
+      - A: gNB1
+        B: I-UPF
+      - A: I-UPF
+        B: PSA-A
+    specificPath:
+      - dest: 10.150.0.2/32
+        path: [I-UPF, PSA-B]
+
+pfdDataForApp:
+  - applicationId: robot
+    pfds:
+      - pfdID: pfd-robot
+        flowDescriptions:
+          - permit out ip from 10.150.0.2/32 2112 to assigned
+  - applicationId: camera
+    pfds:
+      - pfdID: pfd-camera
+        flowDescriptions:
+          - permit out ip from 10.150.0.2/32 5201-5202 to assigned

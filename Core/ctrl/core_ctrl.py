@@ -10,7 +10,8 @@ Modules (one job each; the same split as the RAN controller Controller/xapp/e2e_
   inputs.py        read the irtt live output and the counters (RAN: collect/)
   state.py         packet history, reference (calibration), exit of each flow (RAN: state/)
   snapshot.py      what the policy sees in one window; common format for a later joint controller
-  decide/          rules.py (C1, C3, C4), stability.py (hold, block), __init__.py (order: pending move, rules)
+  decide/          rules.py (robot: C1, C3, C4; camera: C2, trial return), stability.py (hold, block, block
+                   time per exit), __init__.py (order of the flows and of the moves)
   act.py           TI requests to the NEF and the confirmation of each move (RAN: act/)
   decision_log.py  one row per flow and window (RAN: decide/decision_log.c)
 Loop (this file; RAN: loop/tick.c): once per window (default 1 s): read the inputs, update the state, check the
@@ -50,6 +51,15 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_MIN_DL_MS=1      C1/C4: DL minimum above (C1) or at most (C4) reference + this value
   E2E_MIN_UL_MS=3      C1/C4: UL minimum above (C1) or at most (C4) reference + this value
   E2E_MIN_UL_WIN_S=5   C1: the robot UL minimum is taken over this sliding window (C4: E2E_C4_PROBE_S)
+  Two flows (notes/phase5-stage5-two-flow.md; start values of 9 Dec):
+  E2E_ROB_5QI=82, E2E_CAM_5QI=4   5QI of each flow: its default priority level sets the order (config.py)
+  E2E_C2_WIN_S=3       C2: delivered share of the camera on its exit (DN / into the PSA) over this sliding window ...
+  E2E_C2_MIN_PCT=95    ... below this value ...
+  E2E_C2_WINDOWS=2     ... in this number of decisions in a row: the exit is full
+  E2E_C2_MIN_PKTS=100  C2: no value with fewer camera packets into the PSA in the window
+  E2E_C2_BLOCK_S=60    a full exit is not a camera target for this time (start value of its block time)
+  E2E_C2_BLOCK_MAX_S=480  largest block time of PSA-A (it doubles after a failed trial return)
+  E2E_C2_TRIAL_S=10    a full mark of PSA-A within this time after a trial return: the trial failed
 At the end of the calibration the controller writes one line to its output (input of check V14,
 Core/exp/lib/v14_cal.py):
   core_ctrl: calibration rob_seq=<lo>-<hi> rob_ul=<ms> rob_dl=<ms> prb_seq=<lo>-<hi> prb_ul=<ms> prb_dl=<ms>
@@ -78,8 +88,8 @@ def main():
     nef = act.Nef(cfg["nef_url"], os.path.join(run, "ctrl-ti.log"), flows)
     open(nef.ti_log, "a").close()
     log = decision_log.DecisionLog(os.path.join(run, "decisions.csv"), cfg)
-    mem = {f: decide.RuleMem() for f in cfg["flows"]}
-    stab = {f: decide.FlowStab() for f in cfg["flows"]}
+    mem = {f: decide.new_mem(f) for f in cfg["flows"]}
+    stab = {f: decide.FlowStab(cfg) for f in cfg["flows"]}
 
     stop = {"sig": None}
 
@@ -111,6 +121,7 @@ def main():
             stats[name], rec = src.read(cfg["deadline_ms"], t)
             st.hist[name].add(rec, t)
         c = cnt.read(cfg["window_s"])
+        st.cnt.add(t, c)
         st.ref.update(t, stats)
         # pending moves (confirmation), then the snapshot
         flow_dir = {"rob": "ul", "cam": cfg["cam_dir"]}
@@ -123,13 +134,12 @@ def main():
         # decide, act, log
         for d in decide.run(snap, mem, cfg):
             f = d["flow"]
-            if d.get("block"):
-                stab[f].block(t, cfg)
+            stab[f].apply(d, t, cfg)
             result = ""
             if d["action"] in ("MOVE", "RETURN"):
                 ok = nef.move(f, t) if d["action"] == "MOVE" else nef.ret(f, t)
                 result = "ok" if ok else "fail"
-                stab[f].note_result(d["action"], ok, d["rule"], t, cfg)
+                stab[f].note_result(d["action"], ok, d["rule"], t, cfg, d.get("trial", False))
                 if ok:
                     st.serving[f] = "b" if d["action"] == "MOVE" else "a"
                 mem[f].reset()

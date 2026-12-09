@@ -1,30 +1,77 @@
 """Decide step of the core controller (phase 5, Stage 5): snapshot in, one decision per flow out.
 Equivalent of Controller/xapp/e2e_ctrl/decide/decide.c (RAN controller).
 
-Order for each flow: policy "stay" or no rule for the flow: STAY. A pending move (act.py) first: wait, confirmed, or
-not confirmed (a MOVE then returns to PSA-A; decide/stability.py has blocked PSA-B). Else the rules (rules.py).
-Decision: dict with flow, action (STAY | MOVE | RETURN), target (a | b | ""), rule, reason, and optional block (a
-point that stability.py blocks).
+Order in each window (notes/phase5-stage5-two-flow.md section 3). The flows are ranked by the default priority level
+of their 5QI (cfg "rank", config.py): robot (5QI 82, level 19) before camera (5QI 4, level 50).
+  1. A pending move (act.py) of a flow gives its decision: wait, confirmed, or not confirmed (a MOVE then returns to
+     PSA-A; decide/stability.py has blocked PSA-B). While a move of any flow is pending, no other flow moves in
+     this window (one move at a time: the counters confirm one flow at a time).
+  2. The rules of each other flow (rules.robot: C3, C1, C4; rules.camera: C2, trial return). The rules run also
+     when their move is held back, so their streaks stay current.
+  3. Conflict: C1 of the robot and C2 of the camera on the same exit: the lower-priority flow (camera) moves, the
+     robot waits.
+  4. When a camera move away from the robot's exit is confirmed, the C1 streak of the robot is set to 0: C1 needs
+     c1_windows new flagged windows, all after the confirmation (reason: note section 3).
+  5. Otherwise at most one move per window: the move of the flow with the higher priority.
+Decision: dict with flow, action (STAY | MOVE | RETURN), target (a | b | ""), rule, reason, and optional marks for
+stability.py: block (a point to block), full, block_len, trial, trial_ok (camera, rules.camera).
 """
 from . import rules
-from .rules import RuleMem          # noqa: F401  (re-export for core_ctrl.py)
-from .stability import FlowStab     # noqa: F401
+from .rules import CamMem, RuleMem   # noqa: F401  (re-export for core_ctrl.py)
+from .stability import FlowStab      # noqa: F401
+
+RULES = {"rob": rules.robot, "cam": rules.camera}
+
+
+def new_mem(flow):
+    """Rule memory of a flow."""
+    return CamMem() if flow == "cam" else RuleMem()
 
 
 def run(snap, mem, cfg):
-    """snap: Snapshot; mem: flow -> RuleMem; cfg: configuration. Returns a list of decisions, one per flow."""
-    out = []
-    for f in cfg["flows"]:
-        if f != "rob" or cfg["policy"] == "stay":
-            out.append(rules._stay(f, "no rule for this flow yet" if cfg["policy"] != "stay" else "policy stay"))
-            continue
+    """snap: Snapshot; mem: flow -> rule memory; cfg: configuration. Returns a list of decisions, one per flow, in
+    the order of cfg["flows"]."""
+    if cfg["policy"] == "stay":
+        return [rules._stay(f, "policy stay") for f in cfg["flows"]]
+    order = cfg["rank"]
+    out, busy = {}, []
+    for f in order:
         e = snap.entities[f]
         p = e.stability.pending
         if p is not None:
-            out.append(_pending(f, e, p, snap.t, cfg))
-            continue
-        out.append(rules.robot(snap, e, mem[f], cfg))
-    return out
+            out[f] = _pending(f, e, p, snap.t, cfg)
+            busy.append(f)
+    for f in order:
+        if f not in out:
+            out[f] = RULES[f](snap, snap.entities[f], mem[f], cfg)
+
+    rob, cam = snap.entities.get("rob"), snap.entities.get("cam")
+    pc = cam.stability.pending if cam is not None else None
+    if pc is not None and pc.status == "confirmed" and rob is not None and rules._other(cam.serving) == rob.serving:
+        mem["rob"].c1_streak = 0     # item 4: the camera left the robot's exit
+
+    if busy:
+        for f in order:
+            if f not in busy and out[f]["action"] != "STAY":
+                out[f] = _held(out[f], f"move of {busy[0]} pending (one move at a time)")
+    else:
+        movers = [f for f in order if out[f]["action"] != "STAY"]
+        if ("rob" in movers and "cam" in movers and out["rob"]["rule"] == "C1" and out["cam"]["rule"] == "C2"
+                and cam.serving == rob.serving):
+            out["rob"] = _held(out["rob"], f"camera leaves PSA-{cam.serving.upper()} first (C2 on the robot's exit, "
+                                           f"lower priority)")
+            movers = ["cam"]
+        for f in movers[1:]:
+            out[f] = _held(out[f], f"one move per window: {movers[0]} moves")
+    return [out[f] for f in cfg["flows"]]
+
+
+def _held(d, why):
+    """A MOVE or RETURN that waits: STAY with the rule and the reason of the move. The marks of the observation
+    (full, block_len, trial_ok) stay; the marks of the move (block, trial) go."""
+    h = {k: v for k, v in d.items() if k not in ("block", "trial")}
+    h.update(action="STAY", target="", reason=f"{d['action']} held: {why} ({d['reason']})")
+    return h
 
 
 def _pending(f, e, p, t, cfg):

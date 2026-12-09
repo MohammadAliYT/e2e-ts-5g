@@ -3,6 +3,7 @@ from window to window. Equivalent of Controller/xapp/e2e_ctrl/state/ (RAN contro
 
 PacketHistory: the packets of one irtt flow of the last 60 s (records of inputs.IrttTail.read), for the sliding
 windows of the rules (C1: robot UL minimum over 5 s; C4: probe over 5 s).
+CounterHistory: the counter values per window of the last 60 s, for the sliding window of C2 (camera, 3 s).
 Reference: calibration of the minimum rules (notes/phase5-stage5-core-ctrl.md section 8): the fastest UL and DL
 one-way delay of the robot and of the probe from t0 to t0 + cal_s. At the end of the calibration it writes one line
 to the output (input of check V14, Core/exp/lib/v14_cal.py).
@@ -77,8 +78,30 @@ class Reference:
         return self.value
 
 
+class CounterHistory:
+    """Packets per window of each counter column (inputs.Counters.read) of the last HIST_S, for the sliding window
+    of rule C2 (camera packets into each PSA and at the DN)."""
+    def __init__(self):
+        self.hist = collections.deque()   # (read time, dict column -> packets or None)
+
+    def add(self, t, counts):
+        self.hist.append((t, counts))
+        while self.hist and self.hist[0][0] < t - HIST_S:
+            self.hist.popleft()
+
+    def pair_since(self, t_from, ca, cb):
+        """Sums of the columns ca and cb over the windows read after t_from in which both are known (a window with an
+        unknown value, None, is left out on both sides). (None, None) if there is no such window."""
+        w = [(c.get(ca), c.get(cb)) for t, c in self.hist if t > t_from]
+        w = [(a, b) for a, b in w if a is not None and b is not None]
+        if not w:
+            return None, None
+        return sum(a for a, _ in w), sum(b for _, b in w)
+
+
 class State:
     def __init__(self, flows, cal_end, window_s):
         self.hist = {"rob": PacketHistory(), "prb": PacketHistory()}
+        self.cnt = CounterHistory()
         self.ref = Reference(cal_end, window_s)
         self.serving = {f: "a" for f in flows}

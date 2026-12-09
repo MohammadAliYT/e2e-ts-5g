@@ -1,0 +1,15 @@
+# Core timeline: only a camera move protects the robot (notes/phase5-stage5-two-flow.md section 8).
+# Run with CAM_RATE=4M RATE_B_MBIT=6. 20-40 s: PSA-A limited to 3 Mbit/s. 50-110 s: 10 ms N9 delay on PSA-A (robot
+# must use PSA-B). 70-100 s: camera load step +4 Mbit/s (8 Mbit/s: B full when both flows are on B).
+# Expected in mode ctrl: camera to PSA-B about 22 s (C2); robot to PSA-B about 53 s (C1; B/B at 4.2 Mbit/s fits
+# 6 Mbit/s); from 70 s B is full with the robot on it: the camera leaves first, to PSA-A (slow, but its PDB is 300 ms),
+# also while PSA-A is still blocked for the camera (robot first); robot back to PSA-A about 120 s (C4).
+# Baselines: b0 robot slow from 50 s; static (B/A) good from 50 s (no limit on A after 40 s); edge (B/B) robot queue
+# and camera loss 70-100 s.
+20 rate a 3
+40 rate a off
+50 n9 10
+70 cam-load 4
+100 cam-load off
+110 n9 0
+150 end

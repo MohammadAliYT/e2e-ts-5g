@@ -1,0 +1,10 @@
+# Core timeline for rule C2 (load) and the camera trial return (notes/phase5-stage5-two-flow.md section 8).
+# Run with CAM_RATE=4M RATE_B_MBIT=6. 20-60 s: PSA-A limited to 3 Mbit/s (below the camera at 4 Mbit/s: A full).
+# Expected in mode ctrl: camera to PSA-B about 2-3 s after 20 s (C2), robot stays on PSA-A (A carries the robot when
+# the camera is gone; its C1 streak starts again after the camera confirmation). Camera trial return to PSA-A after
+# its block (60 s) and, with the robot on PSA-A, after 2 block times from the last full mark: about 142 s; the trial
+# stays good (no limit on A after 60 s) and sets the block time back to 60 s about 10 s later.
+# Baselines: b0 (A/A) camera loss and robot queue on A 20-60 s; static (B/A) camera loss on A 20-60 s; edge (B/B) good.
+20 rate a 3
+60 rate a off
+170 end

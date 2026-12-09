@@ -14,6 +14,7 @@ COLUMNS = ["t", "flow", "exit_seen", "pkts_a", "pkts_b", "ti_sub",
            "rob_dl_min", "rob_ul_min_w", "prb_win_ul_min", "prb_win_dl_min",
            "ref_rob_ul", "ref_rob_dl", "ref_prb_ul", "ref_prb_dl",
            "c1_streak", "c3_streak",
+           "psa_a", "psa_b", "sent_w", "share_w", "c2_streak", "blocked_a", "blocked_b",
            "rule", "action", "target", "result", "reason"]
 
 
@@ -51,6 +52,11 @@ def exit_seen(a, b):
     return "a" if a > 0 else ("b" if b > 0 else "-")
 
 
+def _left(until, t):
+    """Seconds that a point stays blocked (None: not blocked)."""
+    return None if until is None or until <= t else round(until - t)
+
+
 def row_values(snap, d, mem, ti_sub, result):
     """One row: snap = Snapshot, d = decision of the flow, mem = RuleMem of the flow, ti_sub = its subscription ID."""
     f = d["flow"]
@@ -68,6 +74,11 @@ def row_values(snap, d, mem, ti_sub, result):
             "prb_win_ul_min": p["win_ul_min"], "prb_win_dl_min": p["win_dl_min"],
             "ref_rob_ul": ref.get("rob_ul"), "ref_rob_dl": ref.get("rob_dl"),
             "ref_prb_ul": ref.get("prb_ul"), "ref_prb_dl": ref.get("prb_dl"),
-            "c1_streak": mem.c1_streak, "c3_streak": mem.c3_streak,
+            "c1_streak": getattr(mem, "c1_streak", None), "c3_streak": getattr(mem, "c3_streak", None),
+            "psa_a": e.metrics.get("psa_a"), "psa_b": e.metrics.get("psa_b"),
+            "sent_w": e.metrics.get(f"sent_w_{e.serving}"), "share_w": e.metrics.get(f"share_w_{e.serving}"),
+            "c2_streak": getattr(mem, "c2_streak", None),
+            "blocked_a": _left(e.stability.blocked_until.get("a"), snap.t),
+            "blocked_b": _left(e.stability.blocked_until.get("b"), snap.t),
             "rule": d["rule"], "action": d["action"], "target": d["target"], "result": result,
             "reason": d["reason"]}

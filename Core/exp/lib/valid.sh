@@ -130,8 +130,11 @@ v9_ctrl() {
   ((rows >= ${4:-1})) || { _vres V9 1 "decision log: $rows rows, expected >= ${4:-1}"; return; }
   open=$(LC_ALL=C awk '$2 == "POST" && $4 == 201 { o[$5] = $3 } $2 == "DELETE" && $4 == 204 { delete o[$3] }
     END { for (i in o) printf "%s(%s) ", i, o[i] }' "$3")
-  local posts dels; posts=$(LC_ALL=C awk '$2 == "POST" && $4 == 201' "$3" | wc -l); dels=$(LC_ALL=C awk '$2 == "DELETE" && $4 == 204' "$3" | wc -l)
-  [[ -z $open ]]; _vres V9 $? "decision log $rows rows; TI subscriptions: $posts made, $dels deleted with 204${open:+; not deleted: $open}"
+  local posts dels per; posts=$(LC_ALL=C awk '$2 == "POST" && $4 == 201' "$3" | wc -l); dels=$(LC_ALL=C awk '$2 == "DELETE" && $4 == 204' "$3" | wc -l)
+  # per flow: a DELETE line has the subscription ID only; its flow comes from the POST line of that ID
+  per=$(LC_ALL=C awk '$2 == "POST" && $4 == 201 { f[$5] = $3; p[$3]++ } $2 == "DELETE" && $4 == 204 && ($3 in f) { d[f[$3]]++ }
+    END { for (x in p) printf "%s%s %d/%d", (n++ ? ", " : ""), x, p[x], d[x] + 0 }' "$3")
+  [[ -z $open ]]; _vres V9 $? "decision log $rows rows; TI subscriptions: $posts made, $dels deleted with 204${per:+ (made/deleted per flow: $per)}${open:+; not deleted: $open}"
 }
 
 # V14 (mode ctrl): the calibration window of the controller is clean (items a-f: Core/exp/lib/v14_cal.py; approved

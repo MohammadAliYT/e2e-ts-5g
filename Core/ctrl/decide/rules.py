@@ -1,4 +1,5 @@
-"""Rules of the core controller (phase 5, Stage 5): C1 (delay), C3 (fault), C4 (return) for the robot flow.
+"""Rules of the core controller (phase 5, Stage 5): C1 (delay), C3 (fault), C4 (return) for the robot flow; C2 (load)
+and the trial return for the camera flow (camera(), at the end of this file).
 Equivalent of Controller/xapp/e2e_ctrl/decide/policy.c (RAN controller). Input: the snapshot (snapshot.py) and the
 rule memory of the flow (RuleMem: streaks and dwell timer). Hold and block come from the snapshot (stability).
 A decision may carry "block": "b" (C3 return): decide/stability.py then blocks PSA-B.
@@ -7,7 +8,7 @@ Design: notes/adr/ADR-001-core-only-controller.md, section 2.4 (rules C1 delay, 
 C4 return; stability: hysteresis, dwell time, target check, one move per flow per window, confirmation).
 
 Step 2 of Stage 5: rules C1 and C4 for the robot flow. Step 3: rule C3 (exit fault) for the robot flow.
-The camera flow has no delay input (C2 comes later): STAY.
+Step 4 (two flows, notes/phase5-stage5-two-flow.md): rule C2 and the trial return for the camera flow.
 
 Decision: dict with flow, action (STAY | MOVE | RETURN), target (a | b | ""), rule ("" or C1, C4), reason.
 MOVE = TI request (POST) to PSA-B; RETURN = DELETE of the TI subscription (back to PSA-A).
@@ -152,3 +153,83 @@ def _p(v):
 
 def _ms(v):
     return "-" if v is None else f"{v:.2f}"
+
+
+class CamMem:
+    """Rule memory of the camera flow."""
+    def __init__(self):
+        self.c2_streak = 0          # decisions in a row with the C2 condition on the serving exit
+
+    def reset(self):
+        """After each MOVE or RETURN request."""
+        self.c2_streak = 0
+
+
+def _other(x):
+    return "b" if x == "a" else "a"
+
+
+def _to(x):
+    """Action and target to reach exit x: MOVE = TI request (PSA-B), RETURN = DELETE (PSA-A)."""
+    return ("MOVE", "b") if x == "b" else ("RETURN", "a")
+
+
+def camera(snap, e, s, cfg):
+    """Rule C2 (load) and the trial return of the camera (notes/phase5-stage5-two-flow.md section 4).
+    snap: Snapshot; e: the camera Entity; s: its CamMem. Returns one decision.
+
+    C2: the delivered share of the serving exit x (camera packets at the DN / camera packets into the PSA of x, over
+    the last c2_win_s) is below c2_min_pct in c2_windows decisions in a row: x is full. The decision marks x full
+    ("full": x; stability.py blocks x for its block time) and moves the camera to the other exit y if y is not
+    blocked. If the robot is on x too, the camera leaves x also when y is blocked: the edge and the robot's exit are
+    kept for the higher-priority flow (section 3). C2 does not wait for the hold time (a full exit loses packets
+    now; the block of the full exit prevents a ping-pong). A full mark of PSA-A within c2_trial_s after a trial
+    return doubles the block time of PSA-A (at most c2_block_max_s).
+    Trial return (rule C4 of the camera): on PSA-B and not full: back to PSA-A when PSA-A is not blocked (no full
+    mark for its block time), not in the hold time, and not while the robot is on PSA-A and PSA-A had a full mark
+    in the last 2 block times. A trial that has no full mark of PSA-A for c2_trial_s sets the block time of PSA-A
+    back to c2_block_s ("trial_ok")."""
+    t, m, st = snap.t, e.metrics, e.stability
+    x = e.serving
+    y = _other(x)
+    share = m.get(f"share_w_{x}")
+    lim, n = cfg["c2_min_pct"], cfg["c2_windows"]
+    s.c2_streak = s.c2_streak + 1 if share is not None and share < lim else 0
+    rob = snap.entities.get("rob")
+    rob_here = rob is not None and rob.serving == x
+    X, Y = x.upper(), y.upper()
+    stxt = "-" if share is None else f"{share:.1f} %"
+    blk = st.blocked_until.get(y, 0.0)
+
+    if s.c2_streak >= n:
+        trial_fail = x == "a" and st.trial_t is not None and t - st.trial_t <= cfg["c2_trial_s"]
+        blen = st.block_len.get(x, cfg["c2_block_s"])
+        if trial_fail:
+            blen = min(2 * blen, cfg["c2_block_max_s"])
+        why = (f"PSA-{X} full: delivered {stxt} < {lim:g} % over {cfg['c2_win_s']:g} s in {s.c2_streak} decisions, "
+               f"PSA-{X} blocked {blen:.0f} s" + (" (trial failed: block time doubled)" if trial_fail else ""))
+        mark = {"full": x, "block_len": blen}
+        if t >= blk or rob_here:
+            act, tgt = _to(y)
+            if t < blk:
+                why += f"; PSA-{Y} blocked for {blk - t:.0f} s, but the robot is on PSA-{X} (robot first)"
+            return dict({"flow": "cam", "action": act, "target": tgt, "rule": "C2", "reason": why}, **mark)
+        return dict(_stay("cam", f"{why}; PSA-{Y} blocked for {blk - t:.0f} s: stay", "C2"), **mark)
+
+    info = f"on PSA-{X}, delivered {stxt} (C2 {s.c2_streak}/{n})"
+    if x == "b":
+        blk_a = st.blocked_until.get("a", 0.0)
+        lf, blen_a = st.last_full_t.get("a"), st.block_len.get("a", cfg["c2_block_s"])
+        if t < blk_a:
+            return _stay("cam", f"{info}; PSA-A blocked for {blk_a - t:.0f} s (no trial return)")
+        if rob is not None and rob.serving == "a" and lf is not None and t - lf < 2 * blen_a:
+            return _stay("cam", f"{info}; robot on PSA-A and PSA-A full {t - lf:.0f} s ago (< 2 x {blen_a:.0f} s): "
+                                f"no trial return")
+        if st.last_move_t is not None and t - st.last_move_t < cfg["hold_s"]:
+            return _stay("cam", f"{info}; hold {cfg['hold_s'] - (t - st.last_move_t):.0f} s after the last move")
+        return {"flow": "cam", "action": "RETURN", "target": "a", "rule": "C4", "trial": True,
+                "reason": f"trial return: PSA-A without a full mark for its block time ({blen_a:.0f} s)"}
+    if st.trial_t is not None and t - st.trial_t > cfg["c2_trial_s"]:
+        return dict(_stay("cam", f"{info}; trial on PSA-A good for {cfg['c2_trial_s']:g} s: block time of PSA-A "
+                                 f"back to {cfg['c2_block_s']:.0f} s"), trial_ok=True)
+    return _stay("cam", info)

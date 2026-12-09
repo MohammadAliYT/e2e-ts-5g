@@ -5,7 +5,9 @@
 # the replay, for information: the replay is not the lab).
 # Each run is replayed in 5 variants (replay_ctrl.py): as recorded; REPLAY_NEF=fail; REPLAY_COUNTERS=none;
 # E2E_POLICY=stay; the other delay rule (min <-> share). The variants reach the branches that the runs do not reach.
-# Usage: Core/ctrl/test/refactor_check.sh <rev> <run folder>...     (no lab, no sudo)
+# ROWS=<flow ...> (for example ROWS=rob): compare only the rows of these flows, on the columns of the log of <rev>
+# (a change that adds columns or rules for another flow; the TI logs are still compared in full).
+# Usage: [ROWS=rob] Core/ctrl/test/refactor_check.sh <rev> <run folder>...     (no lab, no sudo)
 # Output: "IDENTICAL" or "DIFFERENT" per run, and a sum line. Exit code 0 only if all runs are identical.
 set -uo pipefail
 export LC_ALL=C
@@ -23,6 +25,17 @@ import csv, sys
 r = csv.DictReader(sys.stdin)
 for x in r:
     if x["action"] != "STAY": print(x["t"], x["flow"], x["rule"], x["action"], x["target"], x["result"])'; }
+# rows_of <log of rev> <log>: the rows of the flows in $ROWS of <log>, on the columns of <log of rev>
+rows_of() { python3 -I - "$1" "$2" <<'PY'
+import csv, os, sys
+cols = next(csv.reader(l for l in open(sys.argv[1]) if not l.startswith("#")))
+keep = os.environ["ROWS"].split()
+w = csv.writer(sys.stdout)
+for x in csv.DictReader(l for l in open(sys.argv[2]) if not l.startswith("#")):
+    if x["flow"] in keep:
+        w.writerow([x.get(c, "<missing>") for c in cols])
+PY
+}
 for run in "$@"; do
   n=$(basename "$run")
   other=$(grep -q '^# delay_rule=share' "$run/decisions.csv" && echo min || echo share)
@@ -34,10 +47,15 @@ for run in "$@"; do
     o="$tmp/$n-$v"
     env "${e[@]}" python3 -I -B "$root/Core/ctrl/test/replay_ctrl.py" "$tmp/old" "$run" "$o-old" >/dev/null 2>"$o-old.err" || { echo "$n $v: replay of $rev failed: $(tail -1 "$o-old.err")"; diff=$((diff+1)); continue; }
     env "${e[@]}" python3 -I -B "$root/Core/ctrl/test/replay_ctrl.py" "$root/Core/ctrl" "$run" "$o-new" >/dev/null 2>"$o-new.err" || { echo "$n $v: replay of the working copy failed: $(tail -1 "$o-new.err")"; diff=$((diff+1)); continue; }
-    if cmp -s "$o-old/decisions.csv" "$o-new/decisions.csv" && cmp -s "$o-old/ctrl-ti.log" "$o-new/ctrl-ti.log"; then
+    if [[ -n ${ROWS:-} ]]; then
+      rows_of "$o-old/decisions.csv" "$o-old/decisions.csv" >"$o-old.rows"; rows_of "$o-old/decisions.csv" "$o-new/decisions.csv" >"$o-new.rows"
+    else
+      cp "$o-old/decisions.csv" "$o-old.rows"; cp "$o-new/decisions.csv" "$o-new.rows"
+    fi
+    if [[ -s $o-old.rows ]] && cmp -s "$o-old.rows" "$o-new.rows" && cmp -s "$o-old/ctrl-ti.log" "$o-new/ctrl-ti.log"; then
       same=$((same+1)); r="$r $v=same"
     else
-      diff=$((diff+1)); r="$r $v=DIFFERENT"; diff "$o-old/decisions.csv" "$o-new/decisions.csv" | head -4
+      diff=$((diff+1)); r="$r $v=DIFFERENT"; diff "$o-old.rows" "$o-new.rows" | head -4
     fi
     acts_v=$(acts "$o-new/decisions.csv" | awk '{print $3"/"$4"/"$6}' | sort | uniq -c | awk '{printf "%s%s:%s", (NR>1?",":""), $2, $1}')
     r="$r($acts_v)"

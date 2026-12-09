@@ -23,6 +23,7 @@ exp_exit() {
     b0:*) echo a ;;
     static:rob) echo b ;;
     static:cam) echo a ;;
+    edge:*) echo b ;;
     ctrl:*) echo a ;;
     *) return 1 ;;
   esac
@@ -32,6 +33,7 @@ mode_file_want() {
   case $1 in
     b0 | ctrl) echo "ulcl " ;;
     static) echo "ulcl uerouting.static.yaml" ;;
+    edge) echo "ulcl uerouting.edge.yaml" ;;
     *) return 1 ;;
   esac
 }
@@ -48,6 +50,8 @@ SNSSAI=01010203
 DNN=internet
 # GPSI of the UE of a flow (line <UE number> of $SUBSCRIBERS)
 flow_gpsi() { awk -v n="$(flow_ue "$1")" 'NR == n { print $2 }' <<<"$SUBSCRIBERS"; }
+# 5QI of a flow (line <UE number> of $SUBSCRIBERS): input of the flow order of the controller (Core/ctrl/config.py)
+flow_5qi() { awk -v n="$(flow_ue "$1")" 'NR == n { print $5 }' <<<"$SUBSCRIBERS"; }
 # flow description of a flow for a TI request (AF -> NEF), in the form of tools/h3-ti-test.sh. Camera: hypothesis
 # (note section 3): the PCF attach patch matches the port range as it matches the robot port; not tested yet.
 flow_desc() {

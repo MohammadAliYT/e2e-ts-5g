@@ -22,10 +22,15 @@ Metric names in the core controller:
   entity "rob": n, lost, ul_p50, ul_p90, ul_in, ul_min, dl_p50, dl_p90, dl_in, dl_min, seq_lo, seq_hi (robot replies
     read in this window: one-way delays in ms, in = share in % within the deadline), ul_min_w (UL minimum over the
     last min_ul_win_s), pkts_a, pkts_b (packets of the flow on PSA-A and PSA-B in this window, counters)
-  entity "cam": pkts_a, pkts_b
+  entity "cam": pkts_a, pkts_b (packets at the DN), psa_a, psa_b (camera UL packets into PSA-A and PSA-B after the
+    gtp5g decapsulation, counters cam_psa_a and cam_psa_b), and for each exit x over the last c2_win_s (rule C2):
+    sent_w_x, got_w_x (packets into the PSA, at the DN), share_w_x (got / sent in %; None with fewer than c2_min_pkts
+    sent, or without the PSA counters, or for a DL camera)
   point "a": probe statistics of this window (same names as the robot), win_n, win_ul_in, win_dl_in, win_ul_min,
     win_dl_min (probe over the last c4_probe_s)
   point "b": none yet
+Stability of the camera also has block_len (block time of each exit after a C2 full mark), last_full_t (time of the
+last full mark of each exit) and trial_t (time of an open trial return to PSA-A).
 """
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
@@ -47,6 +52,9 @@ class Stability:
     last_move_t: Optional[float] = None  # time of the last move that was accepted
     blocked_until: Dict[str, float] = field(default_factory=dict)   # point -> time until it is not a target
     pending: Optional[Pending] = None
+    block_len: Dict[str, float] = field(default_factory=dict)       # point -> block time after a C2 full mark, s
+    last_full_t: Dict[str, Optional[float]] = field(default_factory=dict)   # point -> time of the last full mark
+    trial_t: Optional[float] = None     # time of an open trial return to PSA-A
 
 
 @dataclass
@@ -88,10 +96,20 @@ def build(t, cfg, stats, cnt, st, stab, pending):
         if f == "rob":
             m.update(stats["rob"])
             m["ul_min_w"] = st.hist["rob"].min_since(t - cfg["min_ul_win_s"] + half)[1]
+        if f == "cam":
+            m["psa_a"], m["psa_b"] = cnt.get("cam_psa_a"), cnt.get("cam_psa_b")
+            for x in EXITS:
+                sent, got = (st.cnt.pair_since(t - cfg["c2_win_s"] + half, f"cam_psa_{x}", f"cam_ul_{x}")
+                             if flow_dir["cam"] == "ul" else (None, None))
+                m[f"sent_w_{x}"], m[f"got_w_{x}"] = sent, got
+                m[f"share_w_{x}"] = (100.0 * got / sent if sent is not None and sent >= cfg["c2_min_pkts"]
+                                     else None)
         s = stab[f]
         ents[f] = Entity(id=f, kind="flow", owner=OWNER[f], serving=st.serving[f], targets=EXITS, metrics=m,
                          stability=Stability(cause=s.cause, last_move_t=s.last_move_t,
-                                             blocked_until={"b": s.blocked_until}, pending=pending.get(f)))
+                                             blocked_until=dict(s.blocked_until), pending=pending.get(f),
+                                             block_len=dict(s.block_len), last_full_t=dict(s.last_full_t),
+                                             trial_t=s.trial_t))
     pa = dict(stats["prb"])
     pa["win_n"], pa["win_ul_in"], pa["win_dl_in"] = st.hist["prb"].share_since(t - cfg["c4_probe_s"] + half)
     _, pa["win_ul_min"], pa["win_dl_min"] = st.hist["prb"].min_since(t - cfg["c4_probe_s"] + half)

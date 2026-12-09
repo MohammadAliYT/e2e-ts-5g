@@ -1,0 +1,13 @@
+# Core timeline: each fixed assignment fails in one phase (notes/phase5-stage5-two-flow.md section 8, main comparison).
+# Run with CAM_RATE=4M RATE_B_MBIT=6. 20-50 s: PSA-A limited to 3 Mbit/s. 50-110 s: 10 ms N9 delay on PSA-A.
+# 80-110 s: camera load step +4 Mbit/s (B full when both flows are on B).
+# Expected in mode ctrl: camera to PSA-B about 22 s (C2); robot to PSA-B about 53 s (C1); camera to PSA-A about 82 s
+# (C2 on the robot's exit); robot back to PSA-A about 120 s (C4).
+# Baselines: b0 (A/A) fails 20-110 s; static (B/A) camera fails 20-50 s; edge (B/B) fails 80-110 s.
+20 rate a 3
+50 rate a off
+50 n9 10
+80 cam-load 4
+110 cam-load off
+110 n9 0
+140 end
