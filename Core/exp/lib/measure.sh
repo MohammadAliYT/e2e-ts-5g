@@ -28,8 +28,18 @@ m_chain_add() {
       $d -A E2E_CORE_DL -o "$if" -p udp --sport "$port" -m comment --comment "${flow}_dl_$x" || return 1
     done
   done
-  $d -I PREROUTING 1 -j E2E_CORE_UL && $d -I POSTROUTING 1 -j E2E_CORE_DL
+  $d -I PREROUTING 1 -j E2E_CORE_UL && $d -I POSTROUTING 1 -j E2E_CORE_DL || return 1
+  # Camera UL into each PSA, before the tbf of lib/rate.sh: gtp5g hands the decapsulated packet to the stack of
+  # the PSA namespace with netif_rx() on its device upfgtp (upstream/gtp5g src/gtpu/encap.c:936,963; device name:
+  # upstream/free5gc/NFs/upf/internal/forwarder/gtp5glink.go:92), so it passes FORWARD before the N6 egress qdisc.
+  for x in a b; do
+    d="ip netns exec $(psa_ns "$x") iptables -t mangle"
+    $d -N E2E_CORE_PSA || return 1
+    $d -A E2E_CORE_PSA -i upfgtp -p udp --dport "$(flow_ports cam)" -m comment --comment "cam_psa_$x" || return 1
+    $d -I FORWARD 1 -j E2E_CORE_PSA || return 1
+  done
 }
+psa_ns() { case $1 in a) echo "$PSA_A_NS" ;; b) echo "$PSA_B_NS" ;; esac; }
 # remove the jumps and the chains (also the remains of an aborted run); no error if they do not exist
 m_chain_del() {
   local d="ip netns exec $DN_NS iptables -t mangle"
@@ -37,13 +47,21 @@ m_chain_del() {
   while $d -D POSTROUTING -j E2E_CORE_DL 2>/dev/null; do :; done
   $d -F E2E_CORE_UL 2>/dev/null; $d -X E2E_CORE_UL 2>/dev/null
   $d -F E2E_CORE_DL 2>/dev/null; $d -X E2E_CORE_DL 2>/dev/null
+  local x
+  for x in a b; do
+    d="ip netns exec $(psa_ns "$x") iptables -t mangle"
+    while $d -D FORWARD -j E2E_CORE_PSA 2>/dev/null; do :; done
+    $d -F E2E_CORE_PSA 2>/dev/null; $d -X E2E_CORE_PSA 2>/dev/null
+  done
   return 0
 }
 # one row: "<epoch> <packets in the order of $COUNTER_HEADER>". iptables-save -c gives "[packets:bytes] -A ...".
 m_counters() {
   local t; t=$(date +%s.%N | cut -c1-14)
-  ip netns exec "$DN_NS" iptables-save -c -t mangle | LC_ALL=C awk -v t="$t" -v h="$COUNTER_HEADER" '
-    /-A E2E_CORE_(UL|DL) / && match($0, /--comment "?[a-z]+_[a-z]+_[ab]"?/) {
+  { ip netns exec "$DN_NS" iptables-save -c -t mangle
+    ip netns exec "$PSA_A_NS" iptables-save -c -t mangle; ip netns exec "$PSA_B_NS" iptables-save -c -t mangle; } |
+    LC_ALL=C awk -v t="$t" -v h="$COUNTER_HEADER" '
+    /-A E2E_CORE_(UL|DL|PSA) / && match($0, /--comment "?[a-z]+_[a-z]+_[ab]"?/) {
       c = substr($0, RSTART + 10, RLENGTH - 10); gsub(/"/, "", c)
       split($1, p, /[\[:\]]/); n[c] = p[2] }
     END { k = split(h, col, " "); line = t

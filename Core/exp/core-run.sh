@@ -25,6 +25,8 @@
 #   CAM_DIR, CAM_RATE  camera flow direction and rate (default ul, 1M; tools/traffic.sh ue1). ul: a downlink-only flow does not move with TI (note section 8, item 5)
 #   SETTLE_S     seconds from the lab start to the timeline start (default 5)
 #   PROBE_MS     probe send interval in ms, mode ctrl (default 20; lib/measure.sh m_probe)
+#   HUB_INIT     hub path-loss commands at lab start (default 'loss ue1 du2 40;loss ue2 du1 40', Phase 5 decision of
+#                9 Dec: no UL interference between the cells; RAN runs and tools/lab-up.sh keep 10 dB)
 # Scenario file: one step per line "<time s> <step>"; "#" starts a comment. Steps:
 #   end                 timeline end (required); the robot and camera flows run from t = 0 to this time
 #   ti-post <rob|cam>   TI request for the flow (AF -> NEF, GPSI of its UE, UDR path, DNAI "edge" = PSA-B)
@@ -63,7 +65,9 @@ user=${SUDO_USER:-root}
 out="$root/results/core-exp"
 sum="$out/summary.csv"
 nef=http://127.0.0.5:8000/3gpp-traffic-influence/v1/e2e-af/subscriptions
-HUB_INIT='loss ue1 du2 10;loss ue2 du1 10'   # UE1 near DU1, UE2 near DU2 (tools/lab-up.sh default)
+# UE1 on DU1, UE2 on DU2; cross links 40 dB: at 10 dB the camera UL (UE1) raised the UL retransmissions of UE2 at
+# DU2 from 0.04 % to 8.15 % (8 Mbit/s); at 40 dB 0.00 % (runs idle-b0-20261209-1214..1220; notes/ran-ts-test-plan.md W10)
+HUB_INIT=${HUB_INIT:-'loss ue1 du2 40;loss ue2 du1 40'}
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
 [[ -f $scen ]] || { echo "no scenario file $scen"; exit 1; }
@@ -316,6 +320,7 @@ run_one() { # <mode> <run number>
   echo "$(date -Is),$name,$label,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v rob_outage_max_ms),$(kpi_v cam_rate_mbps),$(kpi_v cam_loss_pct),$(share_v "cam_$CAM_DIR"),$np,$nd,$(basename "$run")" >>"$sum"
   echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul), longest outage $(kpi_v rob_outage_max_ms) ms | camera $(kpi_v cam_rate_mbps) Mbit/s loss $(kpi_v cam_loss_pct) % share B $(share_v "cam_$CAM_DIR") | TI $np/$nd"
   cp "$root"/results/core/{smf,pcf,nef,udr}.log "$root/results/core/mode" "$root"/results/f1-smoke/ue{1,2}/ue{1,2}.log "$run/" 2>/dev/null
+  for d in 1 2; do for f in du$d.log nrMAC_stats.log nrL1_stats.log; do t=du$d-$f; [[ $f == du$d.log ]] && t=$f; cp "$root/results/f1-smoke/du$d/$f" "$run/$t" 2>/dev/null; done; done
   n9_del; fault_del; rate_del; m_chain_del   # also after a run that was invalid before the timeline
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   last_valid=$valid

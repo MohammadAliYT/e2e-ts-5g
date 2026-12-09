@@ -1,6 +1,6 @@
 # Phase 5, Stage 5 step 4: two-flow steering with rule C2 (load)
 
-Status (9 Dec 2026): design proposal with Ali's changes of 9 Dec (items a to d, built into sections 3 to 5). The timelines of section 8 are approved once items a to d are in. No controller code before Ali's OK. Prerequisite tests T2 and T3: section 2. Items marked "hypothesis" have a check that decides them.
+Status (9 Dec 2026): design approved by Ali on 9 Dec (with his changes a to d, built into sections 3 to 5); code in the order of this note. Prerequisite tests T1 to T3 passed (section 2). C2 "sent" count in the PSA (section 4.1). Core runs with 40 dB cross links (section 10 item 4). Items marked "hypothesis" have a check that decides them.
 
 Abbreviations: AF = application function, DN = data network, N6 = link between a PSA and the DN, N9 = link between two UPFs, NEF = network exposure function, PCF = policy control function, PDB = packet delay budget, PER = packet error rate, PL = 5QI default priority level, PSA = PDU session anchor, tbf = token bucket filter (Linux qdisc), TI = traffic influence, UE = user equipment, UL = uplink, DL = downlink, 5QI = 5G QoS identifier.
 
@@ -13,8 +13,8 @@ The controller steers two flows, each on its own: the robot (UE2, 5QI 82) and th
 | Test | Timeline, mode | Pass condition | Status |
 |---|---|---|---|
 | T1: the PCF attach patch matches the camera filter `5201-5202`, and a TI request moves only the camera (`CAM_DIR=ul`) | `ti-cam`, b0 | camera on PSA-B, robot not | Done, 1 run: `ti-cam-b0-20261208-121917`: TI 201/204, camera share on PSA-B 0.341 (20 s of 60 s), robot share 0.000, camera loss 0.00 %. Match code: `normFlowDesc`, `attachTrafficInfluData` in `Core/patches/free5gc-pcf-ti-attach.patch` (each flow description of the PCC rule must be in the TI filters). Repeat in the batch of the step-4 tests. |
-| T2: B/B, both TI subscriptions open at the same time | `ti-both` (`Core/exp/scenarios/ti-both.txt`), b0 | robot share on PSA-B about 0.375 and camera about 0.375; V7 (same UE IP); each TI request 201, each DELETE 204 | Open (9 Dec). Hypothesis: the two subscriptions are independent, because they are for two UEs (two GPSIs, two SM policy contexts). |
-| T3: the tbf gives the configured rate | `t3-rate` (`Core/exp/scenarios/t3-rate.txt`), b0, `CAM_RATE=8M` and `CAM_RATE=4M` | Limit 6 Mbit/s on PSA-B. 8M: camera delivered on PSA-B 6.0 Mbit/s ± 5 % (counters × 1200 bytes); robot UL delay on PSA-B rises when both are on B. 4M: 4.0 Mbit/s delivered, robot UL delay as on a good path. V15 passes. | Open (9 Dec) |
+| T2: B/B, both TI subscriptions open at the same time | `ti-both` (`Core/exp/scenarios/ti-both.txt`), b0 | robot share on PSA-B about 0.375 and camera about 0.375; V7 (same UE IP); each TI request 201, each DELETE 204 | Done 9 Dec: `ti-both-b0-20261209-115201`: robot share on PSA-B 0.377, camera 0.381, TI 2/2 (201, 204), V7 pass. The two subscriptions are independent. |
+| T3: the tbf gives the configured rate | `t3-rate` (`Core/exp/scenarios/t3-rate.txt`), b0, `CAM_RATE=8M` and `CAM_RATE=4M` | Limit 6 Mbit/s on PSA-B. 8M: camera delivered on PSA-B 6.0 Mbit/s ± 5 % (counters × 1200 bytes); robot UL delay on PSA-B rises when both are on B. 4M: 4.0 Mbit/s delivered, robot UL delay as on a good path. V15 passes. | Done 9 Dec: 8M `t3-rate-b0-20261209-115429`: camera on PSA-B 5.80 Mbit/s payload (expected 5.86), tbf dropped 8365 of 30654 (27 %); robot on PSA-B behind the camera p50 67.1 ms, 0 % within 10 ms. 4M `t3-rate-b0-20261209-115641`: camera 4.00 Mbit/s, 0 dropped, robot on PSA-B p50 7.6 ms. V15 pass. |
 
 ## 3. Ranking and order of moves (in `Core/ctrl/decide/`)
 
@@ -32,13 +32,25 @@ Order in each window (`decide/__init__.py`, Ali's item b):
 
 Cost of item 4: if the robot's exit is slow and also full (for example the N9 delay and the camera load at the same time), the robot moves about 3 s to 6 s later (camera move, confirmation up to 3 s, then 3 windows).
 
+Reason for the reset of the C1 streak in item 4:
+
+1. The windows flagged before the camera move measured the exit with the camera's queue on it (up to the tbf latency, 50 ms, section 5). The camera move removes that cause, so these windows no longer describe the exit. If they still counted, the robot could move at the first window after the confirmation although its exit is good again: two moves for one cause, and the robot leaves a good exit. A false move is what the 3 windows of C1 prevent (false moves of the share rule: `notes/phase5-stage5-core-ctrl.md` section 9).
+2. The reset waits for the confirmation, not for the TI request: until 80 % of the camera packets arrive on the new exit (up to 3 s), part of the load is still on the old exit, and windows in this time still contain it.
+3. The new windows need no extra settling time: the C1 parts are a share and a DL minimum per 1 s window and a UL minimum over 5 s; a minimum falls with the first fast packet, so samples from before the move cannot keep the condition true. The queue drains within its latency bound (50 ms).
+4. 3 new windows, the same `E2E_C1_WINDOWS` as for every C1 move: the robot moves on the same evidence as always, and the conflict case adds no second parameter that we would have to test.
+5. Alternative not taken: move the robot and the camera in the same window. It breaks item 1 (the counters confirm one flow at a time), and in the case "load only" (the common one in the timelines `c2-protect`, `c2-mixed`) it moves the robot without need. The cost of the reset (3 s to 6 s) falls only on the case "slow and full", where the robot then moves on fresh evidence.
+
 ## 4. Rule C2 (load) and the camera return
 
 ### 4.1 Input: sent and delivered packets of the camera (Ali's item c)
 
 - Delivered: the DN counters per flow and exit (already in `counters.csv`: rules `cam_ul_a`, `cam_ul_b` in the DN namespace, PREROUTING on `v-dn-a` and `v-dn-b`, `Core/exp/lib/measure.sh`). The tbf is on the PSA end (lib/rate.sh), so these counters count the packets after the limit.
-- Sent (new): an iptables counter in the UE1 namespace, chain OUTPUT, UDP to the DN address, destination ports 5201:5202 (the camera filter). The sampler (`m_sampler`, lib/measure.sh) reads it in the same row as the DN counters (second `iptables-save -c`, in `$UE1_NS`), column `cam_ul_sent`. Reason: the packets that the UE IP stack sent, counted. Not the iperf3 rate setting: the sender can send less than `-b` (pacing, a full UE buffer), and the iperf3 loss is too low under overload (`tools/traffic.sh:9-10`: "iperf3 does not count packets still in a queue at the end of the test").
-- Limit: packets that the radio loses (UE to gNB) count as "not delivered" for both exits. A full UE UL buffer also. Thus C2 sees the radio and the exit together. This lab keeps the camera load in its own cell (UE1 on DU1, section 10 item 4), and the camera rate (4 to 8 Mbit/s) is far below the UL limit (about 21 Mbit/s). Check: the camera on PSA-A with no limit (T3 run 4M, 0 s to 20 s) must deliver ≥ 99 %.
+- Sent (new, decided 9 Dec): a counter in each PSA namespace, after the gtp5g decapsulation and before the qdisc of N6: chain `E2E_CORE_PSA` in the mangle table, jump at the top of FORWARD, rule `-i upfgtp -p udp --dport 5201:5202`, columns `cam_psa_a`, `cam_psa_b` of `counters.csv` (`Core/exp/lib/measure.sh` m_chain_add, m_counters). Reason: gtp5g hands the decapsulated packet to the stack of the PSA namespace with `netif_rx()` on its device `upfgtp` (`upstream/gtp5g/src/gtpu/encap.c:936,963`; device name `upstream/free5gc/NFs/upf/internal/forwarder/gtp5glink.go:92`), so it passes FORWARD before the egress qdisc (the tbf of `lib/rate.sh`). C2 thus measures only the loss between the PSA and the DN, not the radio.
+- Per exit: delivered share of exit x = (`cam_ul_x` at the DN) / (`cam_psa_x`), each over the same window. The two counts are per exit, so a camera move does not mix the exits.
+- Check (9 Dec, 2 runs):
+  - `idle-b0-20261209-122018` (camera 8 Mbit/s on PSA-A, no limit): `cam_psa_a` 50001 = `cam_ul_a` 50001 at the end; per second, PSA ahead of the DN by 0 to 11 packets (packets in flight between the two reads, about 13 ms at 833 packets/s).
+  - `t3-rate-b0-20261209-124708` (camera 8 Mbit/s, tbf 6 Mbit/s on PSA-B 10 s to 60 s): `cam_psa_b` − `cam_ul_b` = 29169 − 20864 = 8305 camera packets; tbf on `v-psab-dn`: dropped 8369 = 8305 camera + 64 robot (robot on PSA-B 35 s to 50 s: 1430 at the DN of about 1500 sent); tbf sent 22296 = 20864 camera + 1430 robot + 2 other. PSA-A: 29165 = 29165.
+- Not seen by C2: loss before the PSA (N3, I-UPF, N9). In this lab these links have no limit and no loss (the N9 netem adds delay only); a fault on N6 (lib/fault.sh) is after the counter and is seen.
 
 ### 4.2 C2: an exit is full for the camera
 
@@ -118,10 +130,10 @@ Done on 9 Dec for T3 (test tooling, no controller code): timeline step `rate` (`
 Proposed (after OK):
 
 - V5 per flow: already per flow and direction (`core-run.sh`, `v5_exit` calls); add the expected exit of the camera for mode `edge` (`exp_exit`).
-- Counters: add `cam_ul_sent` (UE1 namespace, section 4.1).
+- Counters: `cam_psa_a`, `cam_psa_b` (PSA namespaces, section 4.1): done 9 Dec.
 - V9 per flow: already counts each subscription ID; add the result per flow to the output line.
 - Step `cam-load <Mbit/s|off>` (section 5), setting `RATE_B_MBIT` (section 8), mode `edge`, camera KPIs from the counters, summary columns of section 7.
-- Controller: `decide/__init__.py` gets the order of section 3; `decide/rules.py` gets C2 and the camera return; the snapshot gets the camera metrics (`sent`, `delivered_a`, `delivered_b`, `delivered_pct_w`). No change to C1, C3, C4.
+- Controller: `decide/__init__.py` gets the order of section 3; `decide/rules.py` gets C2 and the camera return; the snapshot gets the camera metrics per exit (`psa_a`, `psa_b`, `delivered_a`, `delivered_b`, delivered share over the window). No change to C1, C3, C4.
 - Before the code is used: `Core/ctrl/test/refactor_check.sh` on the runs of 8 Dec (camera 1 Mbit/s, no limit): the robot decisions must not change (C2 does not fire).
 
 ## 10. Lab limits (to add to `notes/phase5-stage3-core-runner.md` section 9)
@@ -129,7 +141,7 @@ Proposed (after OK):
 1. QoS is signalled, not enforced: the OAI scheduler ignores 5QI, PDB and GFBR, and the UPF (gtp5g) has QoS off (`notes/ran-ts-test-plan.md:79`). Thus the robot and the camera share a full exit with no priority: the steering is the only protection.
 2. One DN server (10.150.0.2) behind both exits. In a real network the edge and the central server are different hosts; here the DN replies through the link of the last uplink packet (`RAN/interfaces/netns.sh:48-76`).
 3. DL-only flows do not move with TI in this lab: the DN sends the downlink of a connection through the link of its last uplink packet (`notes/phase5-stage3-core-runner.md` section 8 item 5). Thus the camera is UL (`CAM_DIR=ul`).
-4. UE1 on DU1 and UE2 on DU2 (hub path loss `loss ue1 du2 10; loss ue2 du1 10`) stays: the camera load is not in the robot's cell, so a robot miss in these tests comes from the core and not from the radio.
+4. UE1 on DU1 and UE2 on DU2, cross links 40 dB in the core runs (`HUB_INIT` default of `Core/exp/core-run.sh`, decided 9 Dec): no UL interference between the cells. At 10 dB (the RAN lab default) the camera UL interferes with the robot UL at DU2 (same carrier, same UL slots; `tools/rfsim-hub/rfsim-hub.cpp:6`): camera 1 → 8 Mbit/s raised the UL retransmissions of UE2 from 0.04 % to 8.15 %, its UL MCS fell from 28 to 16, and the robot UL share within 10 ms fell from 90.3 % to 65.1 %. At 40 dB: 0.00 % retransmissions and MCS 28 at both rates; robot UL within 10 ms 96.0 % (1 Mbit/s) and 91.4 % (8 Mbit/s), 1 run each (runs `idle-b0-20261209-121414`, `-121616`, `-121817`, `-122018`). Same effect as Phase 4 W10 (`notes/ran-ts-test-plan.md` section 7.2 item 6). The RAN controller needs the neighbour cell within a few dB, so the combination phase goes back to the co-channel setup and the interference returns there.
 5. The capacity limit is a tbf on N6, not a real link; the queue bound (50 ms) and the rates are our choice.
 6. The robot UL radio tail (2 % to 13 % misses of 10 ms on a good path) stays (`notes/phase5-stage5-core-ctrl.md` section 7).
-7. The camera "sent" counter is in the UE: radio loss counts as not delivered (section 4.1).
+7. The camera "sent" counter is in the PSA (section 4.1): C2 sees only the loss between the PSA and the DN, not the radio, N3 or N9.

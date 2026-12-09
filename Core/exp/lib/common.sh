@@ -13,7 +13,9 @@ flow_ports() { case $1 in rob) echo 2112 ;; cam) echo 5201:5202 ;; esac; }
 # Per-flow counter file (lib/measure.sh writes it, check V5 reads it): one row per second, cumulative packets
 # of the E2E_CORE chain in the DN namespace. ul = into the DN (PREROUTING -i), dl = out of the DN
 # (POSTROUTING -o); a = link v-dn-a (PSA-A), b = link v-dn-b (PSA-B).
-COUNTER_HEADER="t rob_ul_a rob_ul_b rob_dl_a rob_dl_b cam_ul_a cam_ul_b cam_dl_a cam_dl_b"
+# cam_psa_a, cam_psa_b: camera UL into PSA-A / PSA-B after the gtp5g decapsulation, before the qdisc of N6
+# (chain E2E_CORE_PSA in the PSA namespace, FORWARD -i upfgtp): sent count of rule C2 without the radio.
+COUNTER_HEADER="t rob_ul_a rob_ul_b rob_dl_a rob_dl_b cam_ul_a cam_ul_b cam_dl_a cam_dl_b cam_psa_a cam_psa_b"
 
 # Expected exit at t = 0 (note section 4): exp_exit <mode> <flow> -> a | b
 exp_exit() {
