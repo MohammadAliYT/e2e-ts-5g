@@ -1,6 +1,6 @@
 # Phase 5, Stage 5 step 4: two-flow steering with rule C2 (load)
 
-Status (9 Dec 2026): design approved by Ali on 9 Dec (with his changes a to d, built into sections 3 to 5); code in the order of this note. Prerequisite tests T1 to T3 passed (section 2). C2 "sent" count in the PSA (section 4.1). Core runs with 40 dB cross links (section 10 item 4). Items marked "hypothesis" have a check that decides them.
+Status (9 Dec 2026): design approved by Ali on 9 Dec (with his changes a to d, built into sections 3 to 5); code done (commits `bfecc56`, `dbd4953`, `a65ceac`). Prerequisite tests T1 to T3 passed (section 2). C2 "sent" count in the PSA (section 4.1). Core runs with 40 dB cross links (section 10 item 4). Batch of 9 Dec: section 11; problems and their causes: section 12; open edge cases and tests: section 13. Items marked "hypothesis" have a check that decides them.
 
 Abbreviations: AF = application function, DN = data network, N6 = link between a PSA and the DN, N9 = link between two UPFs, NEF = network exposure function, PCF = policy control function, PDB = packet delay budget, PER = packet error rate, PL = 5QI default priority level, PSA = PDU session anchor, tbf = token bucket filter (Linux qdisc), TI = traffic influence, UE = user equipment, UL = uplink, DL = downlink, 5QI = 5G QoS identifier.
 
@@ -62,6 +62,8 @@ Reason for the reset of the C1 streak in item 4:
   3. Loss on a full exit: camera 8 Mbit/s through 6 Mbit/s: about 25 % (expected from T3). Thus 95 % is between the noise (below 2.3 % + radio) and the overload (about 25 %).
   4. 5QI 4 has a PER of 1e-6 (TS 23.501 Table 5.7.4-1): any measurable loss is a violation. The 95 % does not mean that 5 % loss is acceptable; it is the smallest loss that the counters show reliably in 3 s.
 - Action: the camera moves to the other exit if that exit is not blocked for the camera and section 3 allows it. The full exit is blocked for the camera for `E2E_C2_BLOCK_S` (60 s, item 4.3).
+- No value with fewer than 100 camera packets into the PSA in the window (`E2E_C2_MIN_PKTS=100`, about 0.32 Mbit/s at 1200 bytes over 3 s; `Core/ctrl/snapshot.py` share_w_x): too few packets give no reliable share. A camera below this rate does not fill an exit at the rates of section 5.
+- C2 does not wait for the hold time (10 s): a full exit loses camera packets now (`Core/ctrl/decide/rules.py` camera()). The hold applies to the camera trial return (section 4.3).
 - If the camera is blocked on both exits, it stays (no move).
 - Exception, robot first (added 9 Dec, `Core/ctrl/decide/rules.py` camera()): if the robot is on the full exit, the camera leaves it also when the other exit is blocked for the camera. Reason: the block of the other exit comes from an old full mark (up to 60 s, or more after a failed trial), and the controller cannot see whether that exit is still full while the camera is not on it (section 4.3). A full exit with the robot on it is known now: the robot misses its deadline behind the camera queue (run `t3-rate-b0-20261209-115429`: robot p50 67.1 ms, 0 % within 10 ms). The edge and the robot's exit are kept for the higher-priority flow (section 3), so the camera takes the risk of loss on the blocked exit (its PDB is 300 ms; C2 still protects it there). Without the robot on the full exit, the block stays in force: it prevents a camera ping-pong between two full exits.
   - Not taken: "move whenever the current exit is full and the blocked exit is not known to be full now". The controller never knows the state of the exit that the camera has left, so this rule would always move, and the block would never act.
@@ -78,6 +80,7 @@ The controller cannot measure the capacity of PSA-A while the camera is not on i
 - Cost of a failed trial: about 2 s to 3 s of camera loss (2 decisions of a 3 s window) and two moves. With the doubling, at most one failed trial in 60 s, then one in 120 s, and so on.
 - Difference from the robot: for C4 the decision of 8 Dec was "a probe flow on PSA-A, not a timed trial return" (`notes/phase5-stage5-core-ctrl.md` section 1, item 3). A probe shows the delay of a path, but not its free capacity. Thus the camera return needs a trial.
 - Protection of the robot: when the robot is on PSA-A, a failed trial also loads the robot's exit for about 2 s to 3 s. Rule: no camera trial to PSA-A while the robot is on PSA-A and PSA-A had a full mark in the last 2 block times (the robot has priority).
+- Decision log: the trial is a RETURN with rule `C4` (reason "trial return: ..."); the end of a good trial is a STAY row with the reason "trial on PSA-A good for 10 s: block time of PSA-A back to 60 s".
 
 ## 5. Bottleneck: rate limit on the PSA-B N6 link (Ali's item a)
 
@@ -111,7 +114,9 @@ The state is per flow already (`decide/stability.py` FlowStab, `decide/rules.py`
 | Camera | delivered throughput and loss % per phase | counters: delivered (DN, both exits) against sent (UE1), × 1200 bytes |
 | Both | moves per flow, time on each exit, longest gap at a camera move | decision log, counters |
 
-Summary columns: `cam_tput_mbps`, `cam_loss_pct` (from the counters, replace the iperf3 values), `moves_rob`, `moves_cam`.
+Summary columns (as built, `Core/exp/core-run.sh` and `Core/exp/lib/kpi_phases.py`): `cam_tput_mbps` (camera packets at the DN × 1200 bytes / time), `cam_core_loss_pct` (1 − at the DN / into the PSAs), `cam_share_b`, `both_ok_pct`, `moves_rob`, `moves_cam`. The runner keeps the old `summary.csv` as `summary-old-<time>.csv` when the header changes. One "phase" line per timeline phase in `kpi.txt` of each run.
+
+Combined KPI `both_ok_pct`: share of the seconds (counter intervals, about 1 s) in which both flows meet their target: robot UL share within 10 ms ≥ 50 % (`KPI_ROB_MIN_PCT`, the C1 limit) and camera core loss < 5 % (`KPI_CAM_MAX_LOSS_PCT`). The first camera interval (partial, iperf3 start) is left out.
 
 ## 8. Scenarios (Ali's item e)
 
@@ -119,7 +124,7 @@ Modes: `b0` (A/A), `static` (B/A: robot on PSA-B, camera on PSA-A), `edge` (B/B,
 
 | Timeline | Steps | b0 (A/A) | static (B/A) | edge (B/B) | ctrl, expected |
 |---|---|---|---|---|---|
-| `c2-central-full` | 20 rate a 3; 60 rate a off; 140 end | camera loss and robot queue on A (20 to 60 s) | camera loss on A (20 to 60 s) | good | camera to B after about 3 s (C2), robot stays on A (A carries the robot when the camera is gone); camera trial return to A after 60 s without a full mark on A (about 120 s) |
+| `c2-central-full` | 20 rate a 3; 60 rate a off; 170 end (140 s in the design; changed to 170 s because the trial waits 2 block times while the robot is on A, section 4.3) | camera loss and robot queue on A (20 to 60 s) | camera loss on A (20 to 60 s) | good | camera to B after about 3 s (C2), robot stays on A (A carries the robot when the camera is gone); camera trial return to A about 142 s (last full mark about 23 s + 2 × 60 s) |
 | `c2-protect` | 20 rate a 3; 40 rate a off; 50 n9 10; 70 cam-load 4; 100 cam-load off; 110 n9 0; 150 end | robot slow from 50 s | good from 50 s (camera on A has no limit after 40 s) | robot queue and camera loss from 70 s | camera to B (20 s); robot to B (C1, about 53 s; B/B at 4.2 Mbit/s fits); from 70 s B is full: the camera moves first, to A (slow, but the camera has 300 ms): only a camera move protects the robot |
 | `c2-mixed` | 20 rate a 3; 50 rate a off; 50 n9 10; 80 cam-load 4; 110 cam-load off; 110 n9 0; 140 end | fails 20 to 110 s | camera fails 20 to 50 s | fails 80 to 110 s | near the best fixed setup in each phase; main comparison |
 | `c1-delay` with `CAM_RATE=4M` | as today | | | | regression: the robot decisions of C1 and C4 as with 1 Mbit/s |
@@ -130,7 +135,7 @@ Note: in `c2-protect`, `static` is good from 50 s. This timeline shows that the 
 
 Done on 9 Dec for T3 (test tooling, no controller code): timeline step `rate` (`lib/rate.sh`), check V15, `rate-steps.txt`, `rate-post.txt`; the runner refuses `fault` and `rate` for the same exit; timelines `ti-both`, `t3-rate`.
 
-Proposed (after OK):
+Done on 9 Dec (approved, commit `bfecc56`; the list below was the proposal):
 
 - V5 per flow: already per flow and direction (`core-run.sh`, `v5_exit` calls); add the expected exit of the camera for mode `edge` (`exp_exit`).
 - Counters: `cam_psa_a`, `cam_psa_b` (PSA namespaces, section 4.1): done 9 Dec.
@@ -148,3 +153,58 @@ Proposed (after OK):
 5. The capacity limit is a tbf on N6, not a real link; the queue bound (50 ms) and the rates are our choice.
 6. The robot UL radio tail (2 % to 13 % misses of 10 ms on a good path) stays (`notes/phase5-stage5-core-ctrl.md` section 7).
 7. The camera "sent" counter is in the PSA (section 4.1): C2 sees only the loss between the PSA and the DN, not the radio, N3 or N9.
+8. The robot UL stops for about 30 ms every 2.585 s, in all modes (section 12 item 2). Some of these stops put UE2 for 2 s to 3 s into a state in which every second robot packet waits one more 5 ms TDD period (robot UL share within 10 ms 50 % to 60 % in these seconds). Same rate in all modes, so the comparison of the modes stays fair. Cause: hypothesis, the UE blind search for new neighbour cells (section 12 item 2).
+9. The hub, the RAN, the core and the controller share one host. A remote login (SSH) during a run can lower the hub rt below 0.98 (section 12 item 1); check V6 then marks the run as not valid.
+
+## 11. Batch of 9 Dec (C2 timelines, 3 valid runs per mode)
+
+Runs: `results/core-exp/c2-*-20261209-14*` to `-16*`, `c1-delay-ctrl-min-20261209-16*`; rows in `results/core-exp/summary.csv`. Settings: `CAM_RATE=4M RATE_B_MBIT=6`, cross links 40 dB, probe 20 ms. 42 runs, 39 valid; the 3 not valid runs (check V6, rt below 0.98, all mode `ctrl-min`) were repeated by the runner (cause: section 12 item 1).
+
+Whole run, valid runs (range over the 3 runs):
+
+| Timeline | Mode | both_ok_pct | Robot UL within 10 ms | Camera core loss |
+|---|---|---|---|---|
+| `c2-central-full` | b0 | 75.4 | 69.1 % to 72.0 % | 7.6 % |
+| | static | 75.4 to 76.0 | 90.6 % to 92.2 % | 6.5 % |
+| | edge | 100.0 | 91.3 % to 92.8 % | 0.0 % |
+| | ctrl-min | 97.6 | 90.9 % to 91.5 % | 0.6 % |
+| `c2-protect` | b0 | 45.3 | 42.7 % to 44.2 % | 3.6 % |
+| | static | 85.8 to 86.5 | 90.9 % to 94.0 % | 3.1 % |
+| | edge | 79.7 | 70.9 % to 74.7 % | 9.9 % |
+| | ctrl-min | 93.9 | 86.7 % to 88.6 % | 1.0 % |
+| `c2-mixed` | b0 | 34.8 to 35.5 | 31.2 % to 32.5 % | 5.7 % |
+| | static | 77.5 to 78.3 | 88.8 % to 94.2 % | 4.9 % |
+| | edge | 77.5 to 78.3 | 69.6 % to 74.3 % | 10.5 % |
+| | ctrl-min | 93.5 | 85.8 % to 87.1 % | 1.1 % |
+
+Result: each fixed setup fails in at least one timeline; `ctrl-min` keeps both flows in target in 93.5 % to 97.6 % of the seconds in all three. `edge` is the best setup only when the central exit alone is limited (`c2-central-full`); when the edge is full (`c2-protect` 70 s to 100 s, `c2-mixed` 80 s to 110 s) the robot has 1.6 % within 10 ms and the camera loses 29.7 %.
+
+Moves of `ctrl-min` (same second in all valid runs, time from t0):
+
+| Timeline | Camera to B (C2) | Robot to B (C1) | Camera to A | Robot to A (C4) |
+|---|---|---|---|---|
+| `c2-central-full` | 23.1 s | none (stays on A) | 143.1 s to 144.1 s (trial return, good: block time back to 60 s 10 s to 11 s later) | none |
+| `c2-protect` | 23.1 s | 53.1 s | 72.1 s (C2 with the robot-first exception: PSA-A still blocked) | 121.1 s to 123.1 s |
+| `c2-mixed` | 23.1 s | 53.1 s | 82.1 s (same exception) | 121.1 s to 124.1 s |
+
+Regression `c1-delay` with the 4 Mbit/s camera (`ctrl-min`, runs `-162224`, `-162527`, `-162830`): robot to B 23.1 s, back 80.1 s to 81.1 s; robot UL within 10 ms 91.0 % to 91.6 % (runs of 8 Dec with 1 Mbit/s, mode `ctrl`: 90.8 % to 91.3 %). The camera does not change the C1 and C4 decisions.
+
+## 12. Problems found in the batch and their causes
+
+1. Hub rt below 0.98 in 3 runs, all `ctrl-min` (0 of 27 runs of the other modes). Cause: remote logins, not the controller. Each of the 3 low windows (`c2-protect-ctrl-min-20261209-152419` rt 0.931, `c2-mixed-ctrl-min-20261209-160913` 0.978, `c1-delay-ctrl-min-20261209-161921` 0.979) starts within 10 s after the first SSH login of a burst from the same remote host (system journal: 15:25:10, 16:10:02, 16:20:50; at 15:25:10 also the Ubuntu release check `check-new-release-gtk` started: the worst window). Later logins of the same burst (16:11:05, 16:12:15, 16:22:50, 16:24:59) and the login at 14:30:31 gave no low window. The valid `ctrl-min` runs have the same lowest rt as the other modes (0.982 to 0.983). That 3 of 4 login bursts fell into `ctrl-min` runs is timing (the batch order puts `ctrl-min` last in each timeline). Rule for later batches: no remote login while a batch runs, or accept the repeated runs.
+2. Robot UL stop every 2.585 s (lab limit 8). Measured in `c2-mixed-*-20261209-13*` (modes ctrl, static, edge): spacing 2.57 s to 2.62 s, peak 15 ms to 40 ms, about 4 UL packets held for about 30 ms and then sent together (31, 21, 14, 8 ms); the DL and the radio stay good (DU2: 0 UL errors, 0 DTX, BLER 0, MCS 28); the probe of the same UE stops at the same time. 2.585 s × rt 0.99 = 2.56 s = 256 frames. Hypothesis: the UE blind search for new neighbour cells. Evidence: the UE starts the search when `frame_rx % 256 == 0` (`upstream/oai/openair1/SCHED_NR_UE/phy_procedures_nr_ue.c:1245-1255`) as a task in the UE thread pool; the full search runs for a neighbour entry with an unknown PCI (`upstream/oai/openair1/PHY/NR_UE_ESTIMATION/nr_ue_measurements.c:900-950`). The CU sends a periodical report on every measurement object, the serving cell first (`RAN/cu/neighbour.conf:57-58`; `upstream/oai/openair2/RRC/NR/MESSAGES/asn1_msg.c:1254-1262`); the serving object lists only the serving PCI, the UE skips it, and with no neighbour yet it adds an entry with an unknown PCI (`upstream/oai/openair2/RRC/NR_UE/rrc_UE.c:1709-1716`, TS 38.133 9.2.1). No other 256-frame action was found in the UE loop or in the gNB schedulers. Check that decides it: one run `c2-mixed`, mode static, with `UE1_EXTRA='--disable-blind-search' UE2_EXTRA='--disable-blind-search'` (`upstream/oai/executables/nr-uesoftmodem.h:87`, `tools/lab-up.sh:97-101`); the stops at 2.585 s must stop. Lab change: needs Ali's decision; before any RAN run, check the handover (the RAN controller needs the neighbour measurement).
+3. Robot UL within 10 ms of `ctrl-min` 3 to 5 points below `static`. Cause: the detection time before each move. Seconds of robot traffic missed (sum of (100 % − share within 10 ms) per second, mean of 3 runs), `c2-mixed`: ctrl 18.9 s, static 12.2 s; of the difference of 6.7 s, 2.3 s are in 20 s to 27 s (robot on A behind the camera queue until the camera leaves at 23.1 s), 2.5 s in 50 s to 57 s (C1 detects the N9 delay, move at 53.1 s), 0.9 s in 80 s to 86 s (B full until the camera leaves at 82.1 s). `c2-protect`: 18.6 s against 11.7 s, the same three windows give 6.6 s. Outside these windows `ctrl-min` is the same as `static` within about 1 s. This is the cost of the 3 s detection (C2: 3 s window, 2 decisions; C1: 3 windows), the price for no false moves; no change proposed.
+4. `both_ok_pct` of the phase 0 s to 20 s is 94.7 % in `b0` and `ctrl-min` though nothing is limited. Cause: `Core/exp/lib/kpi_phases.py:159-160` puts a counter interval into the phase in which it starts; the interval 19.24 s to 20.25 s starts before the step at 20 s and already has 6.1 % camera loss. The whole-run value is not changed. Possible fix (not made): put an interval into the phase that holds its end, because the effect of a step comes after the step.
+
+## 13. Edge cases not handled or not tested, and the tests
+
+| Edge case | State | Importance | Next step |
+|---|---|---|---|
+| Robot moves to a full exit | C1 checks only the robot's own block of PSA-B (`Core/ctrl/decide/rules.py:113`), not a full mark of the camera on B. If the camera fills B, the robot-first exception (section 4.2) moves the camera away after the robot arrives (about 3 s to 6 s of robot misses). A full B without the camera on it is not seen. | High: harms the higher-priority flow | Test first (timeline: camera on B, B limited, then the N9 delay on A); code only if the robot loss is large |
+| Failed camera trial, doubling of the block | Code and unit tests (`Core/ctrl/test/test_decide.py`), never in the lab | High: untested path, ping-pong risk | Timeline `c2-trial-fail`: PSA-A limited longer than the trial wait |
+| Both exits full for the camera | Camera stays (section 4.2), not tested | Medium | Timeline `c2-both-full`: rate a and rate b below the camera rate; check no ping-pong |
+| Fault on the camera's exit | C3 is for the robot only; C2 sees 0 % delivered and moves the camera, not tested | Medium | `fault a` with the camera on A, `fault b` with the camera on B |
+| Loss before the PSA (N3, N9, radio), camera below 100 packets per 3 s | C2 does not see it (lab limit 7; section 4.2) | Low in this lab (no loss on these links; a small camera does not fill an exit) | Document only |
+| Robot-first move to an exit that is still full | Accepted by design (camera loss, PDB 300 ms) | Low | Seen in the timelines above when it happens |
+
+Other tests: `c1-mild` with the 4 Mbit/s camera; one long run (about 10 min) with several load steps to look for ping-pong; 5 or more runs per mode for the thesis statistics; `Core/ctrl/test/refactor_check.sh` after each controller change.
