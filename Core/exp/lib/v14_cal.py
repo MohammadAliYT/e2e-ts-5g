@@ -112,7 +112,8 @@ def main():
     if share is None or share < 0.99:
         fail.append("c")
     txt.append(f"c robot UL on PSA-A {'-' if share is None else round(100 * share, 1)} %")
-    print("; ".join(txt) + (f"; failed: {' '.join(sorted(set(fail)))}" if fail else ""))
+    # failed items first: core-run.sh keeps only the first 80 characters of a FAIL line for summary.csv
+    print((f"failed: {' '.join(sorted(set(fail)))}; " if fail else "") + "; ".join(txt))
     return 1 if fail else 0
 
 
