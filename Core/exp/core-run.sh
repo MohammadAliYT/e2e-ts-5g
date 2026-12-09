@@ -296,7 +296,7 @@ run_one() { # <mode> <run number>
     cam_load off
     [[ $mode == ctrl ]] && ctrl_wait
     for f in "${!ti_sub[@]}"; do ti_delete "$f"; done   # a subscription left open by the timeline
-    v12_n9 post "$n9_max"
+    v12_n9 post "$n9_max" "$([[ $mode == edge ]] && echo nouse)"   # mode edge: both flows on PSA-B, no probe: no N9 packets
     fault_show >"$run/fault-post.txt" 2>&1
     rate_show >"$run/rate-post.txt" 2>&1
     n9_show >"$run/n9-post.txt" 2>&1

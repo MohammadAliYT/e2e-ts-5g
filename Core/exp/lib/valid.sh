@@ -198,7 +198,8 @@ v11_subscriber() {
 
 # V12: N9 delay as planned (note section 4.1). Needs root (ip netns exec).
 #   v12_n9 pre <delay ms>: netem with this delay on both ends (0: no netem on any end)
-#   v12_n9 post <delay ms>: the netem class sent packets on both ends (0: nothing to check, PASS)
+#   v12_n9 post <delay ms> [nouse]: the netem class sent packets on both ends (0: nothing to check, PASS; nouse:
+#     no flow uses PSA-A, for example mode edge: no packet check)
 #   v12_n9 gone: no netem on any end (after the exit trap)
 v12_n9() {
   local phase=$1 d=${2:-0} e ns dev q txt="" ok=0
@@ -213,7 +214,8 @@ v12_n9() {
         if ((d == 0)); then [[ -z $line ]] || ok=1; txt+="$ns/$dev: ${line:-no netem}; "
         else grep -qE "delay ${d}(\.0)?ms" <<<"$line" || ok=1; txt+="$ns/$dev: ${line:-no netem}; "; fi ;;
       post)
-        if ((d != 0)); then ((${pk:-0} > 0)) || ok=1; txt+="$ns/$dev: ${pk:-0} pkt via netem; "
+        if ((d != 0)) && [[ ${3:-} == nouse ]]; then txt+="$ns/$dev: ${pk:-0} pkt via netem (no flow on PSA-A: no check); "
+        elif ((d != 0)); then ((${pk:-0} > 0)) || ok=1; txt+="$ns/$dev: ${pk:-0} pkt via netem; "
         else txt+="$ns/$dev: delay 0, no check; "; fi ;;
       gone) [[ -z $line ]] || ok=1; txt+="$ns/$dev: ${line:-no netem}; " ;;
       *) _vres V12 1 "unknown phase $phase"; return ;;
