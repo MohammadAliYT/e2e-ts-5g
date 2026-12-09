@@ -22,8 +22,9 @@ Usage (from results/core-exp): LC_ALL=C python3 -I ../../Core/exp/replay_rules.p
 import json, os, sys
 
 TRUTH = {  # timeline -> (slow A intervals, B fault intervals)
-    "c1-delay": ([(20, 70)], []), "c1-mild": ([(20, 70)], []), "c3-fault": ([(20, 110)], [(50, 70)])}
-TL_END = {"c1-delay": 120, "c1-mild": 120, "c3-fault": 140}   # timeline "end" step; later seconds are teardown
+    "c1-delay": ([(20, 70)], []), "c1-mild": ([(20, 70)], []), "c3-fault": ([(20, 110)], [(50, 70)]),
+    "c-alt": ([(20, 60)], [(65, 85)])}
+TL_END = {"c1-delay": 120, "c1-mild": 120, "c3-fault": 140, "c-alt": 120}   # timeline "end" step; later seconds are teardown
 SETTLE = 2.0   # s after a phase change or a move that are not judged
 
 
