@@ -1,6 +1,6 @@
 # Phase 5, Stage 5: core traffic steering controller
 
-Status (8 Dec 2026): steps 1 (skeleton), 2 (rules C1 and C4) and 3 (rule C3) are done and tested in the lab. Step 4 (rule C2) is not designed yet. Design decisions: `notes/adr/ADR-001-core-only-controller.md` (accepted on 8 Dec). Runner and checks: `notes/phase5-stage3-core-runner.md`.
+Status (9 Dec 2026): steps 1 (skeleton), 2 (rules C1 and C4) and 3 (rule C3) are done and tested in the lab. The minimum rules for C1 and C4 (section 8) are in the code (mode `ctrl-min`) and are tested in batch 2 (section 9). Step 4 (rule C2) is not designed yet. Design decisions: `notes/adr/ADR-001-core-only-controller.md` (accepted on 8 Dec). Runner and checks: `notes/phase5-stage3-core-runner.md`.
 
 Abbreviations: AF = application function, CN = core network, DN = data network, GPSI = generic public subscription identifier, KPI = key performance indicator, N6 = interface between a UPF and the DN, N9 = interface between two UPFs, NEF = network exposure function, PCF = policy control function, PDB = packet delay budget, PSA = PDU session anchor, PDU = protocol data unit, rt = real-time factor of the RFsim hub, TI = traffic influence, UE = user equipment, UL = uplink, DL = downlink, UPF = user plane function, 5QI = 5G QoS identifier, QoS = quality of service.
 
@@ -208,3 +208,48 @@ Robot KPI per timeline and mode (mean, range of 3 runs; within 10 ms UL / DL; lo
 | `c1-delay` | 54.1 % (53.2 to 54.8) / 58.2 %; 0 ms | 91.0 % (90.8 to 91.3) / 97.0 %; 0 ms | 91.7 % (90.8 to 92.6) / 99.7 %; 0 ms |
 | `c1-mild` | 75.0 % (71.8 to 77.5) / 98.0 %; 0 ms | 90.6 % (88.9 to 92.3) / 99.3 %; 0 ms to 10 ms | 92.5 % (91.6 to 93.6) / 99.7 %; 0 ms |
 | `c3-fault` | 33.1 % (32.3 to 33.9) / 35.6 %; 0 ms | 69.0 % (67.6 to 70.3) / 74.1 %; 2040 ms to 2050 ms | 78.9 % (78.7 to 79.2) / 85.8 %; 20010 ms to 20260 ms |
+
+## 9. Batch 2 (8 Dec evening): minimum rule against share rule, timeline `c-alt`
+
+Timeline `c-alt` (`Core/exp/scenarios/c-alt.txt`, "each path fails once"): N9 delay 10 ms from 20 s to 60 s (PSA-A slow), N6 fault on PSA-B from 65 s to 85 s, end 120 s. At each time at least one exit is good, but no fixed exit is good all the time.
+
+Runs: pilot, one run for each mode (8 Dec 21:11 to 21:23, `/tmp/core-alt-1.log`); batch 2, `c1-mild` and `c-alt`, 3 valid runs for each of the modes `ctrl-share`, `ctrl-min`, `b0`, `static` (8 Dec 21:30 to 22:47, `/tmp/core-batch-2.log`). All runs valid except `c-alt-ctrl-min-20261208-221935`: V14 item d, probe UL reference 3.80 ms (limit 3.0 ms). The runner made a fourth run. rt minimum of all runs: 0.982 to 0.989.
+
+Real moves (decision logs, time after the timeline start):
+
+| Timeline | Mode | C1 MOVE | RETURN |
+|---|---|---|---|
+| `c1-mild` | `ctrl-share` | 27.0, 27.1, 23.0 s | C4: 83.0, 80.1, 82.0 s |
+| `c1-mild` | `ctrl-min` | 23.0, 23.0, 23.1 s | C4: 82.0, 82.0, 81.1 s |
+| `c-alt` | `ctrl-share` (pilot and batch, 4 runs) | 23.0 s to 23.1 s | C3: 67.0 s to 67.1 s |
+| `c-alt` | `ctrl-min` (pilot and batch, 4 valid runs) | 23.0 s to 23.1 s | C3: 67.0 s to 67.1 s |
+
+In `c-alt` the C3 RETURN comes before the C4 dwell ends (PSA-A good at 60 s, dwell 10 s, fault at 65 s). Thus the real runs of `c-alt` do not test C4. The C4 values of `c-alt` below come from the replay only.
+
+Replay (`Core/exp/replay_rules.py`, all valid batch 2 and pilot runs), flagged good windows / false moves:
+
+| Rule | Sum of all runs |
+|---|---|
+| C1 present (share) | 0 / 0 |
+| C1 minimum, UL 3 s | 2 (single windows, `c-alt-b0-20261208-223142` and `c-alt-ctrl-share-20261208-221332`) / 0 |
+| C1 minimum, UL 5 s | 0 / 0 |
+
+C1 detection in the replay: 3 s in all cases of the minimum rule (UL 3 s and 5 s). Present rule: 3 s, except `c1-mild-b0-20261208-214902` and `c1-mild-ctrl-share-20261208-213046` (7 s). One difference from the real run: in `c1-mild-ctrl-share-20261208-213355` the replay gives 3 s, the controller moved after 7.1 s. Hypothesis: the windows of the replay start at other times than the 1 s ticks of the controller, and with +5 ms the share is near 50 % (section 8). Check: replay with the tick times of the decision log.
+
+C4 RETURN after the end of the slow phase (replay, probe; no false RETURN):
+
+| Runs | Present rule | Minimum rule |
+|---|---|---|
+| `c1-mild` ctrl, 6 runs | 10, 14, 13, 13, 10, 11 s | 11, 11, 11, 11, 21, 12 s |
+| `c-alt` ctrl, 8 valid runs | 14, 14, 17, 25, 14, 15, 14, 15 s | 11, 11, 11, 11, 12, 17, 11, 11 s |
+
+Robot KPI (mean and range of 3 valid batch runs; within 10 ms UL / DL; longest outage):
+
+| Timeline | `ctrl-share` | `ctrl-min` | `b0` | `static` |
+|---|---|---|---|---|
+| `c1-mild` | 90.4 % (89.6 to 91.4) / 99.3 %; 0 ms | 91.6 % (90.4 to 93.4) / 99.5 %; 0 ms | 69.8 % (67.4 to 71.3) / 97.9 %; 0 ms | 94.3 % (92.2 to 95.8) / 99.7 %; 0 ms |
+| `c-alt` | 88.0 % (87.1 to 89.0) / 95.3 %; 2040 ms to 2060 ms | 89.0 % (87.3 to 91.6) / 95.3 %; 2050 ms to 2070 ms | 61.6 % (60.1 to 62.7) / 66.4 %; 0 ms | 77.1 % (76.6 to 77.8) / 82.8 %; 19990 ms to 20980 ms |
+
+Result: the minimum rule detects the mild slowdown in 3 s in each run; the share rule needs 7 s in 2 of 6 cases. No rule gives a false move. The C4 minimum rule returns after 11 s to 12 s in 12 of 14 cases (present rule: 10 s to 25 s). The UL share difference between `ctrl-min` and `ctrl-share` (1.0 to 1.2 points) is smaller than the spread between runs. It is not a basis for the decision.
+
+The `b0` mean of `c1-mild` is 69.8 % in batch 2 and 75.0 % in batch 1 (section 8). Same timeline and mode: this is the run-to-run spread.
