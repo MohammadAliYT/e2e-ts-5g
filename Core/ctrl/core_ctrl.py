@@ -135,6 +135,7 @@ def main():
         for d in decide.run(snap, mem, cfg):
             f = d["flow"]
             stab[f].apply(d, t, cfg)
+            c2_streak = getattr(mem[f], "c2_streak", None)   # logged as decided (before the reset of a move)
             result = ""
             if d["action"] in ("MOVE", "RETURN"):
                 ok = nef.move(f, t) if d["action"] == "MOVE" else nef.ret(f, t)
@@ -143,7 +144,7 @@ def main():
                 if ok:
                     st.serving[f] = "b" if d["action"] == "MOVE" else "a"
                 mem[f].reset()
-            log.row(decision_log.row_values(snap, d, mem[f], nef.sub.get(f, ""), result))
+            log.row(decision_log.row_values(snap, d, mem[f], nef.sub.get(f, ""), result, c2_streak))
 
     nef.delete_all()
     log.close()

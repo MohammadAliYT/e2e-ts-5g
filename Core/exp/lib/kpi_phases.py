@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """KPIs per flow and per timeline phase of one core run (notes/phase5-stage5-two-flow.md section 7).
 
-Usage: kpi_phases.py <run folder> <t0 epoch> <tend epoch>
+Usage: kpi_phases.py <run folder> <t0 epoch> <tend epoch> [robot min % (50)] [camera max loss % (5)]
 Inputs: <run>/robot-irtt.json, <run>/counters.csv, <run>/timeline.log (phase limits: the times "t=<s>" of the steps),
 <run>/ti.log and <run>/ctrl-ti.log (moves).
 Output ("key=value" lines, read by Core/exp/core-run.sh; then one "phase" line per phase):
@@ -10,10 +10,20 @@ Output ("key=value" lines, read by Core/exp/core-run.sh; then one "phase" line p
   cam_core_loss_pct  1 - at the DN / into the PSAs: loss between the PSA and the DN (section 4.1); NA without the PSA
                      counters (runs before 9 Dec)
   moves_rob, moves_cam  accepted TI requests (POST 201) and DELETEs (204) of each flow (runner and controller)
-  phase <from>-<to> s: rob_ul_in10, rob_dl_in10 (share in % of the robot packets sent in the phase with a one-way
+  both_ok_pct        combined KPI: share in % of the seconds (counter intervals, about 1 s) in which both flows meet
+                     their target: robot UL share within 10 ms >= robot min % (default 50: the C1 limit, the median UL
+                     one-way delay is within the deadline) and camera core loss < camera max loss % (default 5). A
+                     second without robot packets or without camera packets into the PSAs is left out (both_ok_n:
+                     seconds counted). Per-second values of the c2-mixed runs of 9 Dec: robot on a good path p1 54 %,
+                     p5 66 %, p50 97 % (UL radio dips); camera core loss on a good exit p99 1.4 %, on a full exit
+                     >= 11.9 %.
+  phase <from>-<to> s: both_ok_pct, rob_ul_in10, rob_dl_in10 (share in % of the robot packets sent in the phase with a one-way
     delay <= 10 ms; a lost packet is a miss, as tools/irtt-summary.py), rob_on_b (share of the robot UL packets on
     PSA-B), cam_tput_mbps, cam_core_loss_pct, cam_on_b (share of the camera packets at the DN through PSA-B)
 Counter values are cumulative (Core/exp/lib/measure.sh m_counters); a phase uses the last row at or before each limit.
+The camera throughput of a phase counts from the camera start (the end of the first counter interval with camera
+packets at the DN: iperf3 starts in that interval), so the first phase is not low by the start time. A second is in
+the phase in which it starts (a second across a step counts in the phase before the step).
 """
 import json
 import re
@@ -23,6 +33,8 @@ PAYLOAD_B = 1200
 DEADLINE_MS = 10.0
 
 run, t0, tend = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+ROB_MIN = float(sys.argv[4]) if len(sys.argv) > 4 else 50.0
+CAM_MAX_LOSS = float(sys.argv[5]) if len(sys.argv) > 5 else 5.0
 
 
 def counters():
@@ -59,7 +71,20 @@ def fmt(v, nd=1):
     return "NA" if v is None else f"{v:.{nd}f}"
 
 
+def cam_start(rows):
+    """end time of the first counter interval with camera packets at the DN (that interval is partial: iperf3
+    starts in it); None: no camera packets"""
+    for r0, r1 in zip(rows, rows[1:]):
+        d = [diff(r0, r1, f"cam_ul_{x}") for x in "ab"]
+        if None not in d and sum(d) > 0:
+            return r1["t"]
+    return None
+
+
 def cam(rows, ta, tb):
+    cs = cam_start(rows)
+    if cs is not None and ta < cs < tb:
+        ta = cs
     a, b = at(rows, ta), at(rows, tb)
     dn = [diff(a, b, f"cam_ul_{x}") for x in "ab"]
     psa = [diff(a, b, f"cam_psa_{x}") for x in "ab"]
@@ -107,6 +132,35 @@ def moves():
     return n
 
 
+def per_second(rows, trips):
+    """(start time, robot UL share within 10 ms %, camera core loss %) for each counter interval"""
+    sends = sorted((r["timestamps"]["client"]["send"]["wall"] / 1e9, "send" in r.get("delay", {}) and
+                    r["delay"]["send"] / 1e6 <= DEADLINE_MS) for r in trips)
+    out, j = [], 0
+    for a, b in zip(rows, rows[1:]):
+        if a["t"] is None or b["t"] is None:
+            continue
+        while j < len(sends) and sends[j][0] < a["t"]:
+            j += 1
+        k = j
+        while k < len(sends) and sends[k][0] < b["t"]:
+            k += 1
+        sel = sends[j:k]
+        ul = 100.0 * sum(ok for _, ok in sel) / len(sel) if sel else None
+        dn = [diff(a, b, f"cam_ul_{x}") for x in "ab"]
+        ps = [diff(a, b, f"cam_psa_{x}") for x in "ab"]
+        loss = 100.0 * (1 - sum(dn) / sum(ps)) if None not in dn + ps and sum(ps) > 0 else None
+        out.append((a["t"], ul, loss))
+    return out
+
+
+def both_ok(sec, ta, tb):
+    cs = cam_start(rows)   # the first camera second is partial (packets in flight at the start): left out
+    v = [ul >= ROB_MIN and loss < CAM_MAX_LOSS for t, ul, loss in sec
+         if ta <= t < tb and ul is not None and loss is not None and (cs is None or t >= cs)]
+    return (100.0 * sum(v) / len(v) if v else None), len(v)
+
+
 rows = counters()
 tput, smb, loss, _ = cam(rows, t0, tend)
 print(f"cam_tput_mbps={fmt(tput, 2)}")
@@ -129,10 +183,15 @@ try:
     trips = json.load(open(f"{run}/robot-irtt.json"))["round_trips"]
 except (OSError, ValueError, KeyError):
     trips = []
+sec = per_second(rows, trips)
+bo, bn = both_ok(sec, t0, tend)
+print(f"both_ok_pct={fmt(bo)}")
+print(f"both_ok_n={bn}")
 for a, b in zip(limits, limits[1:]):
     ta, tb = t0 + a, t0 + b
     ul, dl = robot(trips, ta, tb) if trips else (None, None)
     ct, _, cl, cb = cam(rows, ta, tb)
     rb = rob_on_b(rows, ta, tb)
-    print(f"phase {a:g}-{b:g} s: rob_ul_in10={fmt(ul)} rob_dl_in10={fmt(dl)} rob_on_b={fmt(rb, 2)} "
+    pb, _ = both_ok(sec, ta, tb)
+    print(f"phase {a:g}-{b:g} s: both_ok_pct={fmt(pb)} rob_ul_in10={fmt(ul)} rob_dl_in10={fmt(dl)} rob_on_b={fmt(rb, 2)} "
           f"cam_tput_mbps={fmt(ct, 2)} cam_core_loss_pct={fmt(cl, 2)} cam_on_b={fmt(cb, 2)}")

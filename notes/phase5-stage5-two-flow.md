@@ -63,6 +63,9 @@ Reason for the reset of the C1 streak in item 4:
   4. 5QI 4 has a PER of 1e-6 (TS 23.501 Table 5.7.4-1): any measurable loss is a violation. The 95 % does not mean that 5 % loss is acceptable; it is the smallest loss that the counters show reliably in 3 s.
 - Action: the camera moves to the other exit if that exit is not blocked for the camera and section 3 allows it. The full exit is blocked for the camera for `E2E_C2_BLOCK_S` (60 s, item 4.3).
 - If the camera is blocked on both exits, it stays (no move).
+- Exception, robot first (added 9 Dec, `Core/ctrl/decide/rules.py` camera()): if the robot is on the full exit, the camera leaves it also when the other exit is blocked for the camera. Reason: the block of the other exit comes from an old full mark (up to 60 s, or more after a failed trial), and the controller cannot see whether that exit is still full while the camera is not on it (section 4.3). A full exit with the robot on it is known now: the robot misses its deadline behind the camera queue (run `t3-rate-b0-20261209-115429`: robot p50 67.1 ms, 0 % within 10 ms). The edge and the robot's exit are kept for the higher-priority flow (section 3), so the camera takes the risk of loss on the blocked exit (its PDB is 300 ms; C2 still protects it there). Without the robot on the full exit, the block stays in force: it prevents a camera ping-pong between two full exits.
+  - Not taken: "move whenever the current exit is full and the blocked exit is not known to be full now". The controller never knows the state of the exit that the camera has left, so this rule would always move, and the block would never act.
+  - Seen in run `c2-mixed-ctrl-min-20261209-132817`: at 82.1 s PSA-B was full (camera delivered 79.7 %) with the robot on PSA-B; PSA-A was blocked for 1 s more (full mark at 23.1 s); the camera moved to PSA-A. Camera core loss 80 s to 110 s: 1.46 % (mode edge, camera stays on B: 29.18 %).
 
 ### 4.3 Camera return to PSA-A (Ali's item d)
 

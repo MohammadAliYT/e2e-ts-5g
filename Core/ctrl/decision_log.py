@@ -57,8 +57,10 @@ def _left(until, t):
     return None if until is None or until <= t else round(until - t)
 
 
-def row_values(snap, d, mem, ti_sub, result):
-    """One row: snap = Snapshot, d = decision of the flow, mem = RuleMem of the flow, ti_sub = its subscription ID."""
+def row_values(snap, d, mem, ti_sub, result, c2_streak=None):
+    """One row: snap = Snapshot, d = decision of the flow, mem = rule memory of the flow, ti_sub = its subscription
+    ID, c2_streak = C2 streak of the camera as decided. c1_streak and c3_streak are read after the act step (0 in the
+    row of a move, as in the logs since 8 Dec); c2_streak is the value of the decision (2 in the row of a C2 move)."""
     f = d["flow"]
     e, r, p = snap.entities[f], snap.entities["rob"].metrics, snap.points["a"].metrics
     a, b = e.metrics["pkts_a"], e.metrics["pkts_b"]
@@ -77,7 +79,7 @@ def row_values(snap, d, mem, ti_sub, result):
             "c1_streak": getattr(mem, "c1_streak", None), "c3_streak": getattr(mem, "c3_streak", None),
             "psa_a": e.metrics.get("psa_a"), "psa_b": e.metrics.get("psa_b"),
             "sent_w": e.metrics.get(f"sent_w_{e.serving}"), "share_w": e.metrics.get(f"share_w_{e.serving}"),
-            "c2_streak": getattr(mem, "c2_streak", None),
+            "c2_streak": c2_streak if c2_streak is not None else getattr(mem, "c2_streak", None),
             "blocked_a": _left(e.stability.blocked_until.get("a"), snap.t),
             "blocked_b": _left(e.stability.blocked_until.get("b"), snap.t),
             "rule": d["rule"], "action": d["action"], "target": d["target"], "result": result,

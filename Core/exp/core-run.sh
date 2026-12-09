@@ -28,6 +28,8 @@
 #   PROBE_MS     probe send interval in ms, mode ctrl (default 20; lib/measure.sh m_probe)
 #   RATE_B_MBIT  rate limit (tbf, lib/rate.sh) on the N6 link of PSA-B for the whole run, in Mbit/s (default: none);
 #                set before t0 (as N9_DELAY_MS) and removed after the run. Two-flow timelines: 6 (note section 5).
+#   KPI_ROB_MIN_PCT, KPI_CAM_MAX_LOSS_PCT  combined KPI both_ok_pct: share of the seconds with robot UL within 10 ms
+#                >= KPI_ROB_MIN_PCT (default 50) and camera core loss < KPI_CAM_MAX_LOSS_PCT (default 5) (lib/kpi_phases.py)
 #   HUB_INIT     hub path-loss commands at lab start (default 'loss ue1 du2 40;loss ue2 du1 40', Phase 5 decision of
 #                9 Dec: no UL interference between the cells; RAN runs and tools/lab-up.sh keep 10 dB)
 # Scenario file: one step per line "<time s> <step>"; "#" starts a comment. Steps:
@@ -67,6 +69,8 @@ N9_DELAY_MS=${N9_DELAY_MS:-0}
 CAM_DIR=${CAM_DIR:-ul}
 CAM_RATE=${CAM_RATE:-1M}
 SETTLE_S=${SETTLE_S:-5}
+KPI_ROB_MIN_PCT=${KPI_ROB_MIN_PCT:-50}        # combined KPI both_ok_pct (lib/kpi_phases.py)
+KPI_CAM_MAX_LOSS_PCT=${KPI_CAM_MAX_LOSS_PCT:-5}
 user=${SUDO_USER:-root}
 out="$root/results/core-exp"
 sum="$out/summary.csv"
@@ -183,7 +187,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$out"
-head="time,scenario,mode,run,valid,why,n9_delay_ms,rt_min,rob_ul_p50,rob_ul_p99,rob_ul_in10,rob_ul_in9,rob_dl_p50,rob_dl_p99,rob_dl_in10,rob_dl_in9,rob_share_b,rob_gap_max_ms,rob_outage_ms,cam_tput_mbps,cam_core_loss_pct,cam_share_b,moves_rob,moves_cam,ti_post,ti_delete,rate_b_mbit,dir"
+head="time,scenario,mode,run,valid,why,n9_delay_ms,rt_min,rob_ul_p50,rob_ul_p99,rob_ul_in10,rob_ul_in9,rob_dl_p50,rob_dl_p99,rob_dl_in10,rob_dl_in9,rob_share_b,rob_gap_max_ms,rob_outage_ms,cam_tput_mbps,cam_core_loss_pct,cam_share_b,both_ok_pct,moves_rob,moves_cam,ti_post,ti_delete,rate_b_mbit,dir"
 [[ -f $sum && $(head -1 "$sum") != "$head" ]] && mv "$sum" "$out/summary-old-$(date +%Y%m%d-%H%M%S).csv"
 [[ -f $sum ]] || echo "$head" >"$sum"
 first_line=$(($(nlines "$sum") + 1))
@@ -330,7 +334,7 @@ run_one() { # <mode> <run number>
       echo "t0=$t0 tend=$tend"
       m_kpi_robot "$run/robot-irtt.txt"
       m_kpi_camera "$run/camera.txt"
-      python3 -I -B "$root/Core/exp/lib/kpi_phases.py" "$run" "$t0" "$tend"
+      python3 -I -B "$root/Core/exp/lib/kpi_phases.py" "$run" "$t0" "$tend" "$KPI_ROB_MIN_PCT" "$KPI_CAM_MAX_LOSS_PCT"
       echo "whole: $(m_share "$run/counters.csv" rob ul "$t0" "$tend") $(m_share "$run/counters.csv" cam "$CAM_DIR" "$t0" "$tend")"
       # interruption at each TI request and DELETE: robot packets sent from 1 s before to 3 s after
       local j; j=$(sed -n 's/^result: //p' "$run/robot-irtt.txt" | tail -1)
@@ -355,8 +359,8 @@ run_one() { # <mode> <run number>
   local rtm; rtm=$(sed -n 's/^V6 [A-Z]* hub rt min \([0-9.]*\).*/\1/p' "$VALID_LOG" | head -1)
   local np nd; np=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "POST" && $4 == 201' | wc -l)
   nd=$(cat "$ti_log" "$run/ctrl-ti.log" 2>/dev/null | awk '$2 == "DELETE" && $4 == 204' | wc -l)
-  echo "$(date -Is),$name,$label,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v rob_outage_max_ms),$(kpi_v cam_tput_mbps),$(kpi_v cam_core_loss_pct),$(share_v "cam_$CAM_DIR"),$(kpi_v moves_rob),$(kpi_v moves_cam),$np,$nd,${RATE_B_MBIT:--},$(basename "$run")" >>"$sum"
-  echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul), longest outage $(kpi_v rob_outage_max_ms) ms | camera $(kpi_v cam_tput_mbps) Mbit/s at the DN, core loss $(kpi_v cam_core_loss_pct) %, share B $(share_v "cam_$CAM_DIR") | moves robot $(kpi_v moves_rob) camera $(kpi_v moves_cam) | TI $np/$nd"
+  echo "$(date -Is),$name,$label,$k,$valid,\"$why\",$N9_DELAY_MS,${rtm:--},$(kpi_v rob_ul_p50),$(kpi_v rob_ul_p99),$(kpi_v rob_ul_in10),$(kpi_v rob_ul_in9),$(kpi_v rob_dl_p50),$(kpi_v rob_dl_p99),$(kpi_v rob_dl_in10),$(kpi_v rob_dl_in9),$(share_v rob_ul),${rob_gap:--},$(kpi_v rob_outage_max_ms),$(kpi_v cam_tput_mbps),$(kpi_v cam_core_loss_pct),$(share_v "cam_$CAM_DIR"),$(kpi_v both_ok_pct),$(kpi_v moves_rob),$(kpi_v moves_cam),$np,$nd,${RATE_B_MBIT:--},$(basename "$run")" >>"$sum"
+  echo "   valid $valid${why:+ ($why)} | rt_min ${rtm:--} | robot UL p50 $(kpi_v rob_ul_p50) ms within 10 ms $(kpi_v rob_ul_in10) %, DL p50 $(kpi_v rob_dl_p50) ms within 10 ms $(kpi_v rob_dl_in10) % | robot share B $(share_v rob_ul), longest outage $(kpi_v rob_outage_max_ms) ms | camera $(kpi_v cam_tput_mbps) Mbit/s at the DN, core loss $(kpi_v cam_core_loss_pct) %, share B $(share_v "cam_$CAM_DIR") | both flows ok $(kpi_v both_ok_pct) % of s | moves robot $(kpi_v moves_rob) camera $(kpi_v moves_cam) | TI $np/$nd"
   cp "$root"/results/core/{smf,pcf,nef,udr}.log "$root/results/core/mode" "$root"/results/f1-smoke/ue{1,2}/ue{1,2}.log "$run/" 2>/dev/null
   for d in 1 2; do for f in du$d.log nrMAC_stats.log nrL1_stats.log; do t=du$d-$f; [[ $f == du$d.log ]] && t=$f; cp "$root/results/f1-smoke/du$d/$f" "$run/$t" 2>/dev/null; done; done
   n9_del; fault_del; rate_del; m_chain_del   # also after a run that was invalid before the timeline
@@ -375,5 +379,5 @@ for m in $MODES; do
   ((nv < RUNS)) && echo "   mode $m: only $nv of $RUNS valid runs after $k runs"
 done
 echo "== summary (results/core-exp/summary.csv)"
-{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-27 | column -t -s,
+{ head -1 "$sum"; tail -n +"$first_line" "$sum"; } | cut -d, -f2-28 | column -t -s,
 echo "== done"
