@@ -118,7 +118,7 @@ v8_results() { # <robot output> <camera output> [probe output]
 # (Core/run-core.sh:73-74).
 # TI log form (Core/ctrl/act.py, the same as Core/exp/core-run.sh): one line per request,
 #   "<epoch> POST <flow> <HTTP code> <subscription ID>" and "<epoch> DELETE <subscription ID> <HTTP code>".
-# Decision log (Core/ctrl/dlog.py): "# name=value" lines, the column line, then one row per flow and window. The
+# Decision log (Core/ctrl/decision_log.py): "# name=value" lines, the column line, then one row per flow and window. The
 # log fills if it has at least <minimum rows> rows (the runner gives (timeline length - 2 s) x number of flows).
 # v9_ctrl <controller ran to the end: yes|no> <decision log> <TI log> [minimum rows]   (call v4_influence after it)
 v9_ctrl() {

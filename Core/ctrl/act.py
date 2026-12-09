@@ -1,4 +1,8 @@
-"""Actuation of the core controller (phase 5, Stage 5): Nnef_TrafficInfluence requests to the NEF (TS 29.522).
+"""Actuation of the core controller (phase 5, Stage 5): Nnef_TrafficInfluence requests to the NEF (TS 29.522), and
+the confirmation of each move. Equivalent of Controller/xapp/e2e_ctrl/act/ (RAN controller).
+
+Confirmation: after an accepted MOVE or RETURN, the counters must show at least 80 % of the packets of the flow on
+the new exit within confirm_s, else the move failed (check_pending: status wait, confirmed or failed).
 
 Design: notes/adr/ADR-001-core-only-controller.md, section 2.3 (AF in the trusted domain, UDR path with the GPSI
 of one UE, DNAI "edge" = PSA-B). Same request body as Core/exp/core-run.sh ti_post (tested on 8 Dec,
@@ -11,6 +15,8 @@ subscription when it stops.
 """
 import json
 import time
+
+from snapshot import Pending
 import urllib.error
 import urllib.request
 
@@ -22,6 +28,37 @@ class Nef:
         self.ti_log = ti_log
         self.flows = flows
         self.sub = {}   # flow -> subscription ID (open subscriptions)
+        self.pending = {}   # flow -> (action, time) until the counters confirm the new exit
+
+    def move(self, flow, t):
+        """MOVE to PSA-B at window time t. True if the NEF accepted; then the move waits for its confirmation."""
+        ok = self.post(flow)
+        if ok:
+            self.pending[flow] = ("MOVE", t)
+        return ok
+
+    def ret(self, flow, t):
+        """RETURN to PSA-A at window time t (DELETE of the TI subscription)."""
+        ok = self.delete(flow)
+        if ok:
+            self.pending[flow] = ("RETURN", t)
+        return ok
+
+    def check_pending(self, flow, a, b, t, confirm_s):
+        """Confirmation of the pending move of the flow with its packets on PSA-A (a) and PSA-B (b) in this window.
+        Returns None (no pending move) or a Pending with status confirmed, wait or failed. A confirmed or failed
+        move is no longer pending."""
+        if flow not in self.pending:
+            return None
+        act, t_act = self.pending[flow]
+        want, other = (b, a) if act == "MOVE" else (a, b)
+        if want is not None and other is not None and want + other > 0 and want >= 0.8 * (want + other):
+            del self.pending[flow]
+            return Pending(act, t_act, "confirmed")
+        if t - t_act <= confirm_s:
+            return Pending(act, t_act, "wait")
+        del self.pending[flow]
+        return Pending(act, t_act, "failed")
 
     def _log(self, line):
         with open(self.ti_log, "a", encoding="ascii") as f:

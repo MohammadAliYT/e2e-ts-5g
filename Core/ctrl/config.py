@@ -1,0 +1,51 @@
+"""Configuration of the core controller (phase 5, Stage 5): values from environment variables.
+
+The variables and their defaults are listed in core_ctrl.py. The configuration is a dict; the decision log writes it
+in its header ("# name=value").
+"""
+import os
+import sys
+
+FLOWS = ("rob", "cam")
+
+# rule values (name, default); the variable is E2E_<NAME>
+_NUM = (("c1_low_pct", "50"), ("c1_windows", "3"), ("c4_high_pct", "70"), ("c4_probe_s", "5"),
+        ("c4_dwell_s", "10"), ("hold_s", "10"), ("confirm_s", "3"), ("fail_block_s", "30"),
+        ("probe_interval_s", "0.1"), ("c3_min_pct", "50"), ("c3_windows", "2"), ("rob_interval_s", "0.01"),
+        ("cal_s", "20"), ("min_dl_ms", "1"), ("min_ul_ms", "3"), ("min_ul_win_s", "5"))
+
+
+def env(name, default=None):
+    v = os.environ.get(name, default)
+    if v is None:
+        sys.exit(f"core_ctrl: environment variable {name} is not set")
+    return v
+
+
+def load():
+    """Returns (cfg, flows): cfg = dict of all values; flows = flow -> dict(gpsi, desc, dnn, sst, sd) for act.py."""
+    snssai = env("E2E_SNSSAI", "01010203")
+    cfg = {
+        "duration_s": float(env("E2E_CTRL_DURATION_S")),
+        "window_s": float(env("E2E_WINDOW_S", "1")),
+        "deadline_ms": float(env("E2E_DEADLINE_MS", "10")),
+        "cam_dir": env("E2E_CAM_DIR", "ul"),
+        "nef_url": env("E2E_NEF_URL", "http://127.0.0.5:8000/3gpp-traffic-influence/v1/e2e-af/subscriptions"),
+        "policy": env("E2E_POLICY", "rules"),
+        "delay_rule": env("E2E_DELAY_RULE", "min"),
+        "flows": FLOWS,
+    }
+    for k, d in _NUM:
+        cfg[k] = float(env("E2E_" + k.upper(), d))
+    cfg["c1_windows"] = int(cfg["c1_windows"])
+    cfg["c3_windows"] = int(cfg["c3_windows"])
+    if cfg["policy"] not in ("rules", "stay"):
+        sys.exit("core_ctrl: E2E_POLICY must be rules or stay")
+    if cfg["delay_rule"] not in ("min", "share"):
+        sys.exit("core_ctrl: E2E_DELAY_RULE must be min or share")
+    flows = {f: {"gpsi": env(f"E2E_{f.upper()}_GPSI"), "desc": env(f"E2E_{f.upper()}_DESC"),
+                 "dnn": env("E2E_DNN", "internet"), "sst": int(snssai[:2], 16), "sd": snssai[2:].lower()}
+             for f in FLOWS}
+    for f in FLOWS:
+        cfg[f"{f}_gpsi"], cfg[f"{f}_desc"] = flows[f]["gpsi"], flows[f]["desc"]
+    return cfg, flows

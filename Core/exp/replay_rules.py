@@ -2,7 +2,7 @@
 """Offline replay of the robot rules C1 and C4 of the core controller on the irtt JSON of core-run.sh runs
 (phase 5, Stage 5; notes/phase5-stage5-core-ctrl.md sections 7 and 8). No lab needed.
 
-Rules (Core/ctrl/policy.py):
+Rules (Core/ctrl/decide/rules.py):
   C1 old  : worst share within 10 ms < 50 % (1 s window); 3 flagged windows in a row = MOVE
   C1 new3 : old, or DL minimum (1 s) > reference + 1 ms, or UL minimum (3 s) > reference + 3 ms
   C1 new5 : as new3 with a 5 s UL window (decided by Ali on 8 Dec)

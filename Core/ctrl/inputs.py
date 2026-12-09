@@ -1,9 +1,11 @@
-"""Controller inputs (phase 5, Stage 5): irtt live output and per-flow DN counters.
+"""Controller inputs (phase 5, Stage 5): irtt live output and per-flow DN counters. Reading only: the history of
+the packets is in state.py.
 
 Design: notes/adr/ADR-001-core-only-controller.md, section 2.5 (the controller measures its inputs itself,
 because free5GC v4.3.0 gives an AF no monitoring data).
 
-IrttTail reads the new lines of an irtt client output file (Core/exp/lib/measure.sh, <p>-live.txt) at each window.
+IrttTail reads the new lines of an irtt client output file (Core/exp/lib/measure.sh, <p>-live.txt) at each window
+and gives the statistics of the window and one record per packet (input of state.PacketHistory).
 Line form (irtt 0.9.0, format "seq=%d rtt=%s%s%s ipdv=%s%s"):
     seq=1 rtt=44.2µs rd=18.7µs sd=25.5µs ipdv=8.4µs
 sd = send delay (UL one-way), rd = receive delay (DL one-way). Values are Go durations (ns, µs, ms, s).
@@ -14,7 +16,6 @@ controller reads its line (no time stamp in the line).
 Counters reads the last row of the counters file of the runner (Core/exp/lib/measure.sh, m_sampler: header
 $COUNTER_HEADER, then "<epoch> <packets>..." once per second) and gives the packets since the last read.
 """
-import collections
 import math
 import os
 import re
@@ -47,20 +48,17 @@ class IrttTail:
         self.pos = 0
         self.part = ""      # an incomplete last line, kept for the next read
         self.max_seq = -1   # highest sequence number read so far
-        # (read time, UL in deadline, DL in deadline, UL one-way ms, DL one-way ms); a lost packet: (t, False, False,
-        # None, None)
-        self.hist = collections.deque()
-        self.deadline_ms = None
 
     def read(self, deadline_ms, now=None):
-        """Statistics of the replies read since the last call: dict with n, lost, ul_p50, ul_p90, ul_in, ul_min,
-        dl_p50, dl_p90, dl_in, dl_min (in = share in % within the deadline; a lost packet counts as a miss, as
-        tools/irtt-summary.py; min = fastest packet), seq_lo, seq_hi (lowest and highest sequence number of the
-        replies). Empty values are None."""
-        ul, dl, new_seq, seqs = [], [], 0, []
+        """Replies read since the last call. Returns (stats, records).
+        stats: dict with n, lost, ul_p50, ul_p90, ul_in, ul_min, dl_p50, dl_p90, dl_in, dl_min (in = share in %
+        within the deadline; a lost packet counts as a miss, as tools/irtt-summary.py; min = fastest packet), seq_lo,
+        seq_hi (lowest and highest sequence number of the replies). Empty values are None.
+        records: one tuple per packet (read time, UL in deadline, DL in deadline, UL one-way ms, DL one-way ms), in
+        the order of the lines; then one tuple (now, False, False, None, None) per lost packet."""
+        ul, dl, new_seq, seqs, rec = [], [], 0, [], []
         prev_max = self.max_seq
         now = time.time() if now is None else now
-        self.deadline_ms = deadline_ms
         try:
             with open(self.path, encoding="utf-8", errors="replace") as f:
                 f.seek(self.pos)
@@ -87,11 +85,9 @@ class IrttTail:
                 ul.append(sd)
             if rd is not None:
                 dl.append(rd)
-            self.hist.append((now, sd is not None and sd <= deadline_ms, rd is not None and rd <= deadline_ms, sd, rd))
+            rec.append((now, sd is not None and sd <= deadline_ms, rd is not None and rd <= deadline_ms, sd, rd))
         lost = max(0, (self.max_seq - prev_max) - new_seq) if prev_max >= 0 else 0
-        self.hist.extend([(now, False, False, None, None)] * lost)
-        while self.hist and self.hist[0][0] < now - 60:
-            self.hist.popleft()
+        rec.extend([(now, False, False, None, None)] * lost)
         n = len(ul) if ul else len(dl)
 
         def share(vals):
@@ -101,26 +97,8 @@ class IrttTail:
         return {"n": n, "lost": lost,
                 "ul_p50": pct(ul, 50), "ul_p90": pct(ul, 90), "ul_in": share(ul), "ul_min": min(ul, default=None),
                 "dl_p50": pct(dl, 50), "dl_p90": pct(dl, 90), "dl_in": share(dl), "dl_min": min(dl, default=None),
-                "seq_lo": min(seqs, default=None), "seq_hi": max(seqs, default=None)}
+                "seq_lo": min(seqs, default=None), "seq_hi": max(seqs, default=None)}, rec
 
-
-    def share_since(self, t_from):
-        """Packets read after t_from (time.time()): (n, UL share %, DL share %) within the deadline of the
-        last read; a lost packet counts as a miss. (0, None, None) if there is none. Input of rule C4 (probe on
-        PSA-A over a sliding window)."""
-        h = [x for x in self.hist if x[0] > t_from]
-        if not h:
-            return 0, None, None
-        return len(h), 100.0 * sum(x[1] for x in h) / len(h), 100.0 * sum(x[2] for x in h) / len(h)
-
-    def min_since(self, t_from):
-        """Packets read after t_from (time.time()): (n, UL minimum ms, DL minimum ms) of the one-way delays (the
-        fastest packet; a lost packet counts in n only). (0, None, None) if there is none. Input of the minimum
-        rules (C1: robot UL; C4: probe; notes/phase5-stage5-core-ctrl.md section 8)."""
-        h = [x for x in self.hist if x[0] > t_from]
-        ul = [x[3] for x in h if x[3] is not None]
-        dl = [x[4] for x in h if x[4] is not None]
-        return len(h), min(ul, default=None), min(dl, default=None)
 
 
 class Counters:

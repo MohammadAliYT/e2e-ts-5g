@@ -16,15 +16,19 @@ Abbreviations: AF = application function, CN = core network, DN = data network, 
 
 ## 2. Controller
 
-Files in `Core/ctrl/` (one job for each file):
+Files in `Core/ctrl/` (one job for each file; the same split as the RAN controller `Controller/xapp/e2e_ctrl`, refactor of 9 Dec):
 
-| File | Job |
-|---|---|
-| `core_ctrl.py` | Loop, once per window (1 s): read the inputs, run the policy, send the TI requests, write the decision log. Stops at the end of the timeline (exit code 0) or at SIGTERM or SIGINT (exit code 2). At the stop it deletes each open TI subscription. |
-| `inputs.py` | `IrttTail`: reads the new irtt lines (`seq=<n> rtt=<d> rd=<DL> sd=<UL> ipdv=<d>`), gives the share within the deadline for each direction; a missing sequence number is a lost packet. `Counters`: per-flow DN counters (`counters.csv` of the runner), scaled to one window. |
-| `policy.py` | Rules C1, C3 and C4 for the robot flow, stability state of each flow. The camera flow: STAY (C2 is not designed yet). |
-| `act.py` | Nnef_TrafficInfluence POST and DELETE to the NEF (TS 29.522), same body as the runner (GPSI, UDR path, DNAI `edge`). TI log in the form of check V9. |
-| `dlog.py` | Decision log `decisions.csv`: the values as `# name=value` lines, then one row for each flow and window. |
+| File | Job | RAN equivalent |
+|---|---|---|
+| `core_ctrl.py` | Loop, once per window (1 s): read the inputs, update the state, check the pending moves, make the snapshot, decide, send the TI requests, write the decision log. Stops at the end of the timeline (exit code 0) or at SIGTERM or SIGINT (exit code 2). At the stop it deletes each open TI subscription. | `loop/tick.c` |
+| `config.py` | Configuration from the environment variables (list in `core_ctrl.py`). | `decide/decide_cfg.c` |
+| `inputs.py` | Reading only. `IrttTail`: reads the new irtt lines (`seq=<n> rtt=<d> rd=<DL> sd=<UL> ipdv=<d>`), gives the statistics of the window and one record per packet; a missing sequence number is a lost packet. `Counters`: per-flow DN counters (`counters.csv` of the runner), scaled to one window. | `collect/` |
+| `state.py` | Packet history of the last 60 s (sliding windows of C1 and C4), reference (calibration, line for V14), exit of each flow. | `state/` |
+| `snapshot.py` | What the policy sees in one window, in a common format for a later joint controller: entities (id, kind flow or UE, owner UE, serving point, targets, metrics, stability) and points (core exits or RAN cells). Time in s; None = unknown. | `decide/snapshot.h` |
+| `decide/` | `rules.py`: rules C1, C3, C4 for the robot flow and their memory (streaks, dwell). `stability.py`: hold, block. `__init__.py`: order (pending move first, then the rules). The camera flow: STAY (C2 is not designed yet). | `decide/` |
+| `act.py` | Nnef_TrafficInfluence POST and DELETE to the NEF (TS 29.522), same body as the runner (GPSI, UDR path, DNAI `edge`), and the confirmation of each move (counters: 80 % of the flow on the new exit within 3 s). TI log in the form of check V9. | `act/` |
+| `decision_log.py` | Decision log `decisions.csv`: the values as `# name=value` lines, then one row for each flow and window. | `decide/decision_log.c` |
+| `test/replay_ctrl.py`, `test/refactor_check.sh` | Offline replay of the controller on a recorded run (simulated clock, input lines at their arrival time, NEF stub) and the check that a change of the code structure gives identical decision logs (git revision against the working copy, 5 variants per run). Result of the refactor of 9 Dec: 130 of 130 identical (26 runs × 5 variants). | – |
 
 Input facts that the design uses:
 
