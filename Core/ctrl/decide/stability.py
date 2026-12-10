@@ -6,9 +6,11 @@ Hold (ping-pong guard): no new move of a flow for hold_s after its last accepted
 snapshot). Block: a point (exit) is not a target of the flow until blocked_until[point]:
   - PSA-B for fail_block_s after a failed move (NEF refused, or no confirmation) or a C3 return (robot and camera);
   - camera (rule C2, notes/phase5-stage5-two-flow.md section 4): an exit that C2 marks full, for its block time
-    block_len[exit] (start c2_block_s). A failed trial return to PSA-A doubles the block time of PSA-A (at most
-    c2_block_max_s); a trial that stays good for c2_trial_s sets it back to c2_block_s.
-The rules give their marks in the decision ("block", "full", "block_len", "trial", "trial_ok"); apply() and
+    block_len[exit] (start c2_block_s). A full mark of an exit within c2_trial_s after the camera arrived on it (a
+    C2 move or a trial return) doubles the block time of that exit (at most c2_block_max_s); an arrival that stays
+    good for c2_trial_s sets it back to c2_block_s. Until 10 Dec only a failed trial return to PSA-A doubled it: with
+    both exits full the camera then moved back and forth each c2_block_s (run e-both-full-ctrl-min-20261209-213750).
+The rules give their marks in the decision ("block", "full", "block_len", "trial", "trial_ok", "arrive_ok"); apply() and
 note_result() put them here.
 """
 
@@ -22,6 +24,8 @@ class FlowStab:
         self.block_len = {"a": base, "b": base}     # camera: block time of an exit that C2 marks full
         self.last_full_t = {"a": None, "b": None}   # camera: time of the last full mark of each exit
         self.trial_t = None        # camera: time of the trial return to PSA-A (None: no trial open)
+        self.arrive_x = None       # camera: exit of the last accepted move, until its first full mark or until
+        self.arrive_t = None       #   c2_trial_s without one (None: no arrival open); time of that move
 
     def block(self, t, cfg, point="b", secs=None):
         """Block the point from t for secs (default fail_block_s); a later end that is set already stays. (Robot: all
@@ -40,11 +44,19 @@ class FlowStab:
             self.block(t, cfg, x, self.block_len[x])
             if x == "a":
                 self.trial_t = None    # a trial ends with the first full mark of PSA-A
+            if x == self.arrive_x:
+                self.arrive_x = self.arrive_t = None   # an arrival ends with the first full mark of its exit
         if d.get("trial_ok"):
             self.block_len["a"], self.trial_t = cfg["c2_block_s"], None
+        y = d.get("arrive_ok")
+        if y:
+            self.block_len[y] = cfg["c2_block_s"]
+            self.arrive_x = self.arrive_t = None
 
     def note_result(self, action, ok, rule, t, cfg, trial=False):
         """Result of a MOVE or RETURN request at time t (ok = the NEF accepted it)."""
+        if ok and action in ("MOVE", "RETURN"):
+            self.arrive_x, self.arrive_t = ("b" if action == "MOVE" else "a"), t
         if action == "MOVE":
             if ok:
                 self.cause, self.last_move_t = rule, t

@@ -13,6 +13,13 @@ of their 5QI (cfg "rank", config.py): robot (5QI 82, level 19) before camera (5Q
   4. When a camera move away from the robot's exit is confirmed, the C1 streak of the robot is set to 0: C1 needs
      c1_windows new flagged windows, all after the confirmation (reason: note section 3).
   5. Otherwise at most one move per window: the move of the flow with the higher priority.
+  6. Camera arrival on the robot's exit (added 10 Dec): the camera arrived on the robot's exit less than c2_trial_s
+     ago (a C2 move or a trial return) and its delivered share there is not yet known good (below c2_min_pct, or no
+     value): a C1 MOVE of the robot waits. C2 needs c2_windows decisions to mark the exit full, C1 needs c1_windows:
+     without this item C1 can move the robot first, and the robot makes two moves for a load that the camera move
+     removes (run e-trial-fail-ctrl-min-20261209-213351: robot to PSA-B 3 s after the camera trial, back 15 s
+     later). When the camera then leaves, item 4 resets the C1 streak. A slow exit with a camera that is good there
+     does not hold the robot.
 Decision: dict with flow, action (STAY | MOVE | RETURN), target (a | b | ""), rule, reason, and optional marks for
 stability.py: block (a point to block), full, block_len, trial, trial_ok (camera, rules.camera).
 """
@@ -49,6 +56,15 @@ def run(snap, mem, cfg):
     pc = cam.stability.pending if cam is not None else None
     if pc is not None and pc.status == "confirmed" and rob is not None and rules._other(cam.serving) == rob.serving:
         mem["rob"].c1_streak = 0     # item 4: the camera left the robot's exit
+
+    if ("rob" in out and "cam" in out and out["rob"]["action"] == "MOVE" and out["rob"]["rule"] == "C1"
+            and cam.serving == rob.serving):
+        cs = cam.stability
+        sh = cam.metrics.get(f"share_w_{cam.serving}")
+        if (cs.arrive_x == cam.serving and cs.arrive_t is not None and snap.t - cs.arrive_t <= cfg["c2_trial_s"]
+                and (sh is None or sh < cfg["c2_min_pct"])):
+            out["rob"] = _held(out["rob"], f"camera arrived on PSA-{cam.serving.upper()} {snap.t - cs.arrive_t:.0f} s "
+                                           f"ago, delivered {'-' if sh is None else f'{sh:.1f} %'}: C2 first (item 6)")
 
     if busy:
         for f in order:

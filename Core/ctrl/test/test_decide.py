@@ -54,7 +54,7 @@ def snap(t, rob_serving="a", cam_serving="a", rob_m=None, cam_m=None, rob_stab=N
         ents[f] = Entity(f, "flow", {"rob": "ue2", "cam": "ue1"}[f], serv, ("a", "b"), m,
                          Stability(cause=s.cause, last_move_t=s.last_move_t, blocked_until=dict(s.blocked_until),
                                    pending=p, block_len=dict(s.block_len), last_full_t=dict(s.last_full_t),
-                                   trial_t=s.trial_t))
+                                   trial_t=s.trial_t, arrive_x=s.arrive_x, arrive_t=s.arrive_t))
     pa = {"n": 50, "lost": 0, "ul_p90": 3, "dl_p90": 3, "ul_in": 100, "dl_in": 100, "win_n": 250, "win_ul_in": 100,
           "win_dl_in": 100, "win_ul_min": 1.6, "win_dl_min": 1.9}
     return Snapshot(t, "core", ents, {"a": Point("a", "core", pa), "b": Point("b", "core", {})}, REF)
@@ -177,6 +177,122 @@ class Trial(unittest.TestCase):
         s = stab(trial_t=None, block_len={"a": 120})
         d = by_flow(decide.run(snap(T, cam_m=cam_metrics(share_a=70.0), cam_stab=s), m, CFG))["cam"]
         self.assertEqual(d["block_len"], 120)
+
+
+class Arrival(unittest.TestCase):
+    """Fix of 10 Dec: a full mark within c2_trial_s after any camera arrival doubles the block time of that exit
+    (run e-both-full-ctrl-min-20261209-213750: camera back and forth each 60 s between two full exits)."""
+    def test_note_result_sets_arrival(self):
+        s = stab()
+        s.note_result("MOVE", True, "C2", T, CFG)
+        self.assertEqual((s.arrive_x, s.arrive_t), ("b", T))
+        s.note_result("RETURN", True, "C2", T + 5, CFG)
+        self.assertEqual((s.arrive_x, s.arrive_t), ("a", T + 5))
+        s.note_result("MOVE", False, "C2", T + 9, CFG)
+        self.assertEqual((s.arrive_x, s.arrive_t), ("a", T + 5))   # a refused request is no arrival
+
+    def test_full_after_move_doubles(self):
+        m = mems()
+        m["cam"].c2_streak = 1
+        s = stab(arrive_x="b", arrive_t=T - 4, blocked_until={"a": T + 40})
+        d = by_flow(decide.run(snap(T, cam_serving="b", cam_m=cam_metrics(share_b=70.0), cam_stab=s), m, CFG))["cam"]
+        self.assertEqual((d["action"], d["full"], d["block_len"]), ("STAY", "b", 120))
+        self.assertIn("after the move to PSA-B", d["reason"])
+        s.apply(d, T, CFG)
+        self.assertEqual((s.block_len["b"], s.blocked_until["b"], s.arrive_x), (120, T + 120, None))
+
+    def test_late_full_after_arrival_no_doubling(self):
+        m = mems()
+        m["cam"].c2_streak = 1
+        s = stab(arrive_x="b", arrive_t=T - 11, blocked_until={"a": T + 40})
+        d = by_flow(decide.run(snap(T, cam_serving="b", cam_m=cam_metrics(share_b=70.0), cam_stab=s), m, CFG))["cam"]
+        self.assertEqual(d["block_len"], 60)
+
+    def test_good_arrival_resets(self):
+        s = stab(arrive_x="b", arrive_t=T - 11, block_len={"b": 240}, blocked_until={"a": T + 40})
+        d = by_flow(decide.run(snap(T, cam_serving="b", cam_m=cam_metrics(share_b=99.0), cam_stab=s), mems(),
+                               CFG))["cam"]
+        self.assertEqual((d["action"], d.get("arrive_ok")), ("STAY", "b"))
+        s.apply(d, T, CFG)
+        self.assertEqual((s.block_len["b"], s.arrive_x, s.arrive_t), (60, None, None))
+
+    def test_both_full_block_grows(self):
+        """Timeline e-both-full: both exits full, robot on PSA-A. Camera on B (full), PSA-A block ends: C2 return
+        to A; A full 3 s later: A blocked 120 s (not 60 s), the camera leaves A (robot first); B full within
+        c2_trial_s: B block time 120 s too."""
+        m = mems()
+        s = stab(blocked_until={"a": T - 1, "b": T + 59}, last_full_t={"a": T - 61})
+        full_b = cam_metrics(share_b=70.0)
+        m["cam"].c2_streak = 1
+        d = by_flow(decide.run(snap(T, cam_serving="b", cam_m=full_b, cam_stab=s), m, CFG))["cam"]
+        self.assertEqual((d["action"], d["target"], d["rule"], d["block_len"]), ("RETURN", "a", "C2", 60))
+        s.apply(d, T, CFG)
+        s.note_result(d["action"], True, d["rule"], T, CFG)
+        m["cam"].reset()
+        full_a = cam_metrics(share_a=70.0)
+        for k in (2, 3):
+            d = by_flow(decide.run(snap(T + k, cam_serving="a", cam_m=full_a, cam_stab=s), m, CFG))["cam"]
+            s.apply(d, T + k, CFG)
+        self.assertEqual((d["action"], d["target"], d["block_len"]), ("MOVE", "b", 120))
+        self.assertIn("robot first", d["reason"])
+        self.assertEqual(s.blocked_until["a"], T + 3 + 120)
+        s.note_result(d["action"], True, d["rule"], T + 3, CFG)
+        m["cam"].reset()
+        for k in (6, 7):
+            d = by_flow(decide.run(snap(T + k, cam_serving="b", cam_m=full_b, cam_stab=s), m, CFG))["cam"]
+            s.apply(d, T + k, CFG)
+        self.assertEqual((d["action"], d["full"], d["block_len"]), ("STAY", "b", 120))
+        self.assertEqual(s.block_len, {"a": 120, "b": 120})
+
+
+class ArrivalHold(unittest.TestCase):
+    """Fix of 10 Dec (decide/__init__.py item 6): a robot C1 move waits while the camera has just arrived on the
+    robot's exit and is not good there (run e-trial-fail-ctrl-min-20261209-213351: two robot moves not needed)."""
+    def test_c1_waits_then_camera_leaves(self):
+        m = mems()
+        m["rob"].c1_streak = 2
+        s = stab(arrive_x="a", arrive_t=T - 2, trial_t=T - 2)
+        ds = by_flow(decide.run(snap(T, rob_m=rob_metrics(slow=True), cam_m=cam_metrics(share_a=70.0),
+                                     cam_stab=s), m, CFG))
+        self.assertEqual((ds["rob"]["action"], ds["rob"]["rule"]), ("STAY", "C1"))
+        self.assertIn("C2 first (item 6)", ds["rob"]["reason"])
+        self.assertEqual(ds["cam"]["action"], "STAY")
+        ds = by_flow(decide.run(snap(T + 1, rob_m=rob_metrics(slow=True), cam_m=cam_metrics(share_a=70.0),
+                                     cam_stab=s), m, CFG))
+        self.assertEqual((ds["cam"]["action"], ds["cam"]["target"], ds["cam"]["block_len"]), ("MOVE", "b", 120))
+        self.assertEqual(ds["rob"]["action"], "STAY")
+
+    def test_c1_waits_without_camera_value(self):
+        m = mems()
+        m["rob"].c1_streak = 2
+        s = stab(arrive_x="a", arrive_t=T - 1)
+        ds = by_flow(decide.run(snap(T, rob_m=rob_metrics(slow=True), cam_m=cam_metrics(), cam_stab=s), m, CFG))
+        self.assertEqual(ds["rob"]["action"], "STAY")
+
+    def test_c1_moves_when_camera_good(self):
+        """Slow exit, camera good there: the camera is not the cause, the robot moves."""
+        m = mems()
+        m["rob"].c1_streak = 2
+        s = stab(arrive_x="a", arrive_t=T - 2)
+        ds = by_flow(decide.run(snap(T, rob_m=rob_metrics(slow=True), cam_m=cam_metrics(share_a=99.0),
+                                     cam_stab=s), m, CFG))
+        self.assertEqual((ds["rob"]["action"], ds["rob"]["target"]), ("MOVE", "b"))
+
+    def test_c1_moves_after_trial_time(self):
+        m = mems()
+        m["rob"].c1_streak = 2
+        s = stab(arrive_x="a", arrive_t=T - 11)
+        ds = by_flow(decide.run(snap(T, rob_m=rob_metrics(slow=True), cam_m=cam_metrics(share_a=90.0),
+                                     cam_stab=s), m, CFG))
+        self.assertEqual(ds["rob"]["action"], "MOVE")
+
+    def test_c1_not_held_camera_on_other_exit(self):
+        m = mems()
+        m["rob"].c1_streak = 2
+        s = stab(arrive_x="b", arrive_t=T - 2)
+        ds = by_flow(decide.run(snap(T, rob_m=rob_metrics(slow=True), cam_serving="b",
+                                     cam_m=cam_metrics(share_b=70.0), cam_stab=s), m, CFG))
+        self.assertEqual(ds["rob"]["action"], "MOVE")
 
 
 class Order(unittest.TestCase):

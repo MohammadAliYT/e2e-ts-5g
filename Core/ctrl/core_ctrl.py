@@ -58,8 +58,10 @@ Environment (Core/exp/core-run.sh sets them):
   E2E_C2_WINDOWS=2     ... in this number of decisions in a row: the exit is full
   E2E_C2_MIN_PKTS=100  C2: no value with fewer camera packets into the PSA in the window
   E2E_C2_BLOCK_S=60    a full exit is not a camera target for this time (start value of its block time)
-  E2E_C2_BLOCK_MAX_S=480  largest block time of PSA-A (it doubles after a failed trial return)
-  E2E_C2_TRIAL_S=10    a full mark of PSA-A within this time after a trial return: the trial failed
+  E2E_C2_BLOCK_MAX_S=480  largest block time of an exit (it doubles after a failed arrival)
+  E2E_C2_TRIAL_S=10    a full mark of an exit within this time after the camera arrived on it (C2 move or trial
+                       return): the arrival failed; also the time a robot C1 move waits after a camera arrival on
+                       the robot's exit (decide/__init__.py item 6)
 At the end of the calibration the controller writes one line to its output (input of check V14,
 Core/exp/lib/v14_cal.py):
   core_ctrl: calibration rob_seq=<lo>-<hi> rob_ul=<ms> rob_dl=<ms> prb_seq=<lo>-<hi> prb_ul=<ms> prb_dl=<ms>

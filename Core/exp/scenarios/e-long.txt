@@ -1,0 +1,33 @@
+# Long run (about 10 min) with several load steps: checks for back-and-forth moves of both flows over time.
+# Run with CAM_RATE=4M RATE_B_MBIT=6, mode ctrl-min (b0 and static for the comparison).
+# 20-60 s    PSA-A 3 Mbit/s (PSA-A full for UE1: UE1 to PSA-B)
+# 90-130 s   10 ms N9 delay (PSA-A slow: UE2 to PSA-B, back by C4 after 130 s)
+# 160-220 s  cam-load 4 (UE1 8 Mbit/s: full on PSA-B 6 Mbit/s if UE1 is there)
+# 250-490 s  PSA-A 3 and PSA-B 3 Mbit/s (both full for UE1, 240 s): the UE1 tries of the other exit must get
+#            rarer (block time 60 -> 120 -> 240 s), not each 60 s
+# 490 s      PSA-B back to 6 Mbit/s (the start value), PSA-A no limit
+# 520-556 s  bursts: cam-load 4 for 3 s, off 3 s
+# Pass: no flow moves more than 2 times in any 60 s; in 250-490 s at most 3 UE1 tries of the other exit.
+20 rate a 3
+60 rate a off
+90 n9 10
+130 n9 0
+160 cam-load 4
+220 cam-load off
+250 rate a 3
+250 rate b 3
+490 rate a off
+490 rate b 6
+520 cam-load 4
+523 cam-load off
+526 cam-load 4
+529 cam-load off
+532 cam-load 4
+535 cam-load off
+538 cam-load 4
+541 cam-load off
+544 cam-load 4
+547 cam-load off
+550 cam-load 4
+553 cam-load off
+600 end

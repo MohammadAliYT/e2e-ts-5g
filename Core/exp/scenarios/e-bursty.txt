@@ -1,0 +1,50 @@
+# Bursty load (Ali, 10 Dec): UE1 load on and off every 3 s on both exits. Checks for back-and-forth moves.
+# Run with CAM_RATE=4M RATE_B_MBIT=6, mode ctrl-min (and b0, static for the comparison). PSA-A also 6 Mbit/s from
+# 20 s, so each burst (UE1 4 + 4 = 8 Mbit/s) fills the exit that UE1 is on. 30-147 s: cam-load 4 for 3 s, off 3 s.
+# Expected (fix of 10 Dec): UE1 to PSA-B about 33 s (PSA-A blocked 60 s); bursts fill PSA-B within 10 s after the
+# arrival: PSA-B block time 120 s; about 93 s PSA-A block ends: UE1 to PSA-A, PSA-A full at the next burst within
+# 10 s: PSA-A blocked 120 s, UE1 back to PSA-B (UE2 on PSA-A: robot first). Then UE1 stays to the end.
+# Pass: UE1 at most 3 moves (a move per burst would be about 20); UE2 no C1 move from a UE1 arrival (item 6).
+20 rate a 6
+30 cam-load 4
+33 cam-load off
+36 cam-load 4
+39 cam-load off
+42 cam-load 4
+45 cam-load off
+48 cam-load 4
+51 cam-load off
+54 cam-load 4
+57 cam-load off
+60 cam-load 4
+63 cam-load off
+66 cam-load 4
+69 cam-load off
+72 cam-load 4
+75 cam-load off
+78 cam-load 4
+81 cam-load off
+84 cam-load 4
+87 cam-load off
+90 cam-load 4
+93 cam-load off
+96 cam-load 4
+99 cam-load off
+102 cam-load 4
+105 cam-load off
+108 cam-load 4
+111 cam-load off
+114 cam-load 4
+117 cam-load off
+120 cam-load 4
+123 cam-load off
+126 cam-load 4
+129 cam-load off
+132 cam-load 4
+135 cam-load off
+138 cam-load 4
+141 cam-load off
+144 cam-load 4
+147 cam-load off
+160 rate a off
+200 end

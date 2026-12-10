@@ -3,6 +3,8 @@
 # Expected: UE1 to PSA-B about 23 s; from 40 s PSA-B full, PSA-A blocked until about 83 s: UE1 stays. When the block
 # of PSA-A ends, C2 can move UE1 to PSA-A, where UE2 is and which is still full. Measure: UE1 moves (count, times),
 # UE2 deadline misses after each UE1 move to PSA-A.
+# Fix of 10 Dec (block doubling after any UE1 arrival): UE1 to PSA-A about 83 s, PSA-A full: PSA-A blocked 120 s,
+# UE1 back to PSA-B about 86 s; no other UE1 move before 170 s (old code: also about 147 s and 151 s).
 20 rate a 3
 40 rate b 3
 150 rate a off

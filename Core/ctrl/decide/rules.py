@@ -175,6 +175,18 @@ def _to(x):
 
 
 def camera(snap, e, s, cfg):
+    """Rule C2 and the trial return (_camera), and the end of a good arrival: no full mark of the serving exit for
+    c2_trial_s after the camera arrived on it gives the mark "arrive_ok" (stability.py sets the block time of that
+    exit back to c2_block_s)."""
+    d = _camera(snap, e, s, cfg)
+    st, x = e.stability, e.serving
+    if (not d.get("full") and st.arrive_x == x and st.arrive_t is not None
+            and snap.t - st.arrive_t > cfg["c2_trial_s"]):
+        d = dict(d, arrive_ok=x)
+    return d
+
+
+def _camera(snap, e, s, cfg):
     """Rule C2 (load) and the trial return of the camera (notes/phase5-stage5-two-flow.md section 4).
     snap: Snapshot; e: the camera Entity; s: its CamMem. Returns one decision.
 
@@ -183,8 +195,11 @@ def camera(snap, e, s, cfg):
     ("full": x; stability.py blocks x for its block time) and moves the camera to the other exit y if y is not
     blocked. If the robot is on x too, the camera leaves x also when y is blocked: the edge and the robot's exit are
     kept for the higher-priority flow (section 3). C2 does not wait for the hold time (a full exit loses packets
-    now; the block of the full exit prevents a ping-pong). A full mark of PSA-A within c2_trial_s after a trial
-    return doubles the block time of PSA-A (at most c2_block_max_s).
+    now; the block of the full exit prevents a ping-pong). A full mark of x within c2_trial_s after the camera
+    arrived on x (a C2 move or a trial return; stability.py arrive_x, arrive_t) doubles the block time of x (at most
+    c2_block_max_s): with both exits full, the camera then tries the other exit after 60 s, 120 s, 240 s, ... An
+    arrival that has no full mark of its exit for c2_trial_s sets the block time of that exit back to c2_block_s
+    ("arrive_ok").
     Trial return (rule C4 of the camera): on PSA-B and not full: back to PSA-A when PSA-A is not blocked (no full
     mark for its block time), not in the hold time, and not while the robot is on PSA-A and PSA-A had a full mark
     in the last 2 block times. A trial that has no full mark of PSA-A for c2_trial_s sets the block time of PSA-A
@@ -203,11 +218,14 @@ def camera(snap, e, s, cfg):
 
     if s.c2_streak >= n:
         trial_fail = x == "a" and st.trial_t is not None and t - st.trial_t <= cfg["c2_trial_s"]
+        arrived = st.arrive_x == x and st.arrive_t is not None and t - st.arrive_t <= cfg["c2_trial_s"]
         blen = st.block_len.get(x, cfg["c2_block_s"])
-        if trial_fail:
+        if trial_fail or arrived:
             blen = min(2 * blen, cfg["c2_block_max_s"])
         why = (f"PSA-{X} full: delivered {stxt} < {lim:g} % over {cfg['c2_win_s']:g} s in {s.c2_streak} decisions, "
-               f"PSA-{X} blocked {blen:.0f} s" + (" (trial failed: block time doubled)" if trial_fail else ""))
+               f"PSA-{X} blocked {blen:.0f} s" + (" (trial failed: block time doubled)" if trial_fail else
+                                                  f" (full {t - st.arrive_t:.0f} s after the move to PSA-{X}: block "
+                                                  f"time doubled)" if arrived else ""))
         mark = {"full": x, "block_len": blen}
         if t >= blk or rob_here:
             act, tgt = _to(y)

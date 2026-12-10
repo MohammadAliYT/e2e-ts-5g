@@ -30,7 +30,8 @@ Metric names in the core controller:
     win_dl_min (probe over the last c4_probe_s)
   point "b": none yet
 Stability of the camera also has block_len (block time of each exit after a C2 full mark), last_full_t (time of the
-last full mark of each exit) and trial_t (time of an open trial return to PSA-A).
+last full mark of each exit), trial_t (time of an open trial return to PSA-A), arrive_x and arrive_t (exit and time
+of the last camera move that the NEF accepted, until its first full mark or until c2_trial_s without one).
 """
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
@@ -55,6 +56,8 @@ class Stability:
     block_len: Dict[str, float] = field(default_factory=dict)       # point -> block time after a C2 full mark, s
     last_full_t: Dict[str, Optional[float]] = field(default_factory=dict)   # point -> time of the last full mark
     trial_t: Optional[float] = None     # time of an open trial return to PSA-A
+    arrive_x: Optional[str] = None      # exit of an open arrival (last accepted move), see stability.py
+    arrive_t: Optional[float] = None    # time of that move
 
 
 @dataclass
@@ -109,7 +112,7 @@ def build(t, cfg, stats, cnt, st, stab, pending):
                          stability=Stability(cause=s.cause, last_move_t=s.last_move_t,
                                              blocked_until=dict(s.blocked_until), pending=pending.get(f),
                                              block_len=dict(s.block_len), last_full_t=dict(s.last_full_t),
-                                             trial_t=s.trial_t))
+                                             trial_t=s.trial_t, arrive_x=s.arrive_x, arrive_t=s.arrive_t))
     pa = dict(stats["prb"])
     pa["win_n"], pa["win_ul_in"], pa["win_dl_in"] = st.hist["prb"].share_since(t - cfg["c4_probe_s"] + half)
     _, pa["win_ul_min"], pa["win_dl_min"] = st.hist["prb"].min_since(t - cfg["c4_probe_s"] + half)

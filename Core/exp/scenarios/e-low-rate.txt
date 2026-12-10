@@ -1,0 +1,9 @@
+# Edge case (note phase5-stage5-two-flow section 13): C2 blind spot, UE1 below c2_min_pkts (100 packets per 3 s,
+# about 0.32 Mbit/s at 1200 bytes). Run with CAM_RATE=250K (26 packets/s, 78 per 3 s), no RATE_B_MBIT, mode ctrl-min.
+# 20-80 s: PSA-A 0.2 Mbit/s (below UE1 0.25 Mbit/s + UE2 about 0.18 Mbit/s + probe).
+# Expected: UE2 to PSA-B about 23 s (C1, the PSA-A queue). UE1 stays on PSA-A: C2 gives no value (decision log
+# share_w empty, "delivered -"), UE1 core loss about 20 % or more in 20-80 s. UE2 back to PSA-A by C4 after 80 s.
+# Measure: UE1 moves (expected 0), UE1 core loss in 20-80 s (kpi.txt phase line).
+20 rate a 0.2
+80 rate a off
+120 end
