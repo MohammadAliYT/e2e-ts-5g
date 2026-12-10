@@ -1,0 +1,10 @@
+# Edge case (note phase5-stage5-two-flow section 13): both exits full for UE1.
+# Run with CAM_RATE=4M RATE_B_MBIT=6, mode ctrl-min. PSA-A 3 Mbit/s 20-150 s, PSA-B 3 Mbit/s 40-150 s.
+# Expected: UE1 to PSA-B about 23 s; from 40 s PSA-B full, PSA-A blocked until about 83 s: UE1 stays. When the block
+# of PSA-A ends, C2 can move UE1 to PSA-A, where UE2 is and which is still full. Measure: UE1 moves (count, times),
+# UE2 deadline misses after each UE1 move to PSA-A.
+20 rate a 3
+40 rate b 3
+150 rate a off
+150 rate b off
+170 end

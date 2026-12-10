@@ -22,8 +22,11 @@ Output ("key=value" lines, read by Core/exp/core-run.sh; then one "phase" line p
     PSA-B), cam_tput_mbps, cam_core_loss_pct, cam_on_b (share of the camera packets at the DN through PSA-B)
 Counter values are cumulative (Core/exp/lib/measure.sh m_counters); a phase uses the last row at or before each limit.
 The camera throughput of a phase counts from the camera start (the end of the first counter interval with camera
-packets at the DN: iperf3 starts in that interval), so the first phase is not low by the start time. A second is in
-the phase in which it starts (a second across a step counts in the phase before the step).
+packets at the DN: iperf3 starts in that interval), so the first phase is not low by the start time. Phase
+both_ok_pct: only the seconds (counter intervals) that are fully in the phase. A second across a step is in no phase: it
+holds part of the state before the step and part of the state after it (notes/phase5-stage5-two-flow.md section 12
+item 4; until 10 Dec it counted in the phase before the step). The whole-run both_ok_pct keeps the seconds that start
+in t0 to tend (as before 10 Dec), so the values of the runs of 9 Dec stay the same.
 """
 import json
 import re
@@ -133,7 +136,7 @@ def moves():
 
 
 def per_second(rows, trips):
-    """(start time, robot UL share within 10 ms %, camera core loss %) for each counter interval"""
+    """(start time, end time, robot UL share within 10 ms %, camera core loss %) for each counter interval"""
     sends = sorted((r["timestamps"]["client"]["send"]["wall"] / 1e9, "send" in r.get("delay", {}) and
                     r["delay"]["send"] / 1e6 <= DEADLINE_MS) for r in trips)
     out, j = [], 0
@@ -150,14 +153,16 @@ def per_second(rows, trips):
         dn = [diff(a, b, f"cam_ul_{x}") for x in "ab"]
         ps = [diff(a, b, f"cam_psa_{x}") for x in "ab"]
         loss = 100.0 * (1 - sum(dn) / sum(ps)) if None not in dn + ps and sum(ps) > 0 else None
-        out.append((a["t"], ul, loss))
+        out.append((a["t"], b["t"], ul, loss))
     return out
 
 
-def both_ok(sec, ta, tb):
+def both_ok(sec, ta, tb, inside=False):
+    """inside: a second counts if it is fully in [ta, tb] (phases); else if its start is in [ta, tb) (whole run)"""
     cs = cam_start(rows)   # the first camera second is partial (packets in flight at the start): left out
-    v = [ul >= ROB_MIN and loss < CAM_MAX_LOSS for t, ul, loss in sec
-         if ta <= t < tb and ul is not None and loss is not None and (cs is None or t >= cs)]
+    v = [ul >= ROB_MIN and loss < CAM_MAX_LOSS for s, e, ul, loss in sec
+         if ((ta <= s and e <= tb) if inside else (ta <= s < tb))
+         and ul is not None and loss is not None and (cs is None or s >= cs)]
     return (100.0 * sum(v) / len(v) if v else None), len(v)
 
 
@@ -192,6 +197,6 @@ for a, b in zip(limits, limits[1:]):
     ul, dl = robot(trips, ta, tb) if trips else (None, None)
     ct, _, cl, cb = cam(rows, ta, tb)
     rb = rob_on_b(rows, ta, tb)
-    pb, _ = both_ok(sec, ta, tb)
+    pb, _ = both_ok(sec, ta, tb, inside=True)
     print(f"phase {a:g}-{b:g} s: both_ok_pct={fmt(pb)} rob_ul_in10={fmt(ul)} rob_dl_in10={fmt(dl)} rob_on_b={fmt(rb, 2)} "
           f"cam_tput_mbps={fmt(ct, 2)} cam_core_loss_pct={fmt(cl, 2)} cam_on_b={fmt(cb, 2)}")

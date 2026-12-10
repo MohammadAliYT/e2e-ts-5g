@@ -201,6 +201,29 @@ class Order(unittest.TestCase):
         self.assertIn("one move per window: rob moves", ds["cam"]["reason"])
         self.assertEqual(ds["cam"].get("full"), "b")   # the full mark stays
 
+    def test_robot_into_full_b_then_camera_leaves(self):
+        """Edge case of note section 13: C1 moves the robot to PSA-B while B is full for the camera (PSA-A blocked
+        for the camera). After the robot move, the robot is on the full exit: the camera leaves B (robot first)."""
+        m = mems()
+        m["rob"].c1_streak, m["cam"].c2_streak = 2, 1
+        s = stab(blocked_until={"a": T + 40})
+        ds = by_flow(decide.run(snap(T, rob_serving="a", cam_serving="b", rob_m=rob_metrics(slow=True),
+                                     cam_m=cam_metrics(share_b=70.0), cam_stab=s), m, CFG))
+        self.assertEqual((ds["rob"]["action"], ds["rob"]["target"]), ("MOVE", "b"))
+        self.assertEqual(ds["cam"]["action"], "STAY")
+        ds = by_flow(decide.run(snap(T + 3, rob_serving="b", cam_serving="b", cam_m=cam_metrics(share_b=70.0),
+                                     cam_stab=s), m, CFG))
+        self.assertEqual((ds["cam"]["action"], ds["cam"]["target"]), ("RETURN", "a"))
+        self.assertIn("robot first", ds["cam"]["reason"])
+
+    def test_fault_on_camera_exit(self):
+        """Edge case of note section 13: a fault on the camera's exit (0 % delivered) is a full exit for C2."""
+        m = mems()
+        for k, act in ((0, "STAY"), (1, "MOVE")):
+            d = by_flow(decide.run(snap(T + k, cam_m=cam_metrics(share_a=0.0)), m, CFG))["cam"]
+            self.assertEqual(d["action"], act)
+        self.assertEqual((d["target"], d["rule"], d["full"]), ("b", "C2", "a"))
+
     def test_pending_blocks_other_moves(self):
         m = mems()
         m["cam"].c2_streak = 1

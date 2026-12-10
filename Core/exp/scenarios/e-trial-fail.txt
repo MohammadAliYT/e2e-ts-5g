@@ -1,0 +1,6 @@
+# Edge case (note phase5-stage5-two-flow section 13): failed UE1 trial return and doubling of the block time.
+# Run with CAM_RATE=4M RATE_B_MBIT=6, mode ctrl-min. PSA-A 3 Mbit/s from 20 s to the end.
+# Expected: UE1 to PSA-B about 23 s (C2); trial return to PSA-A about 143 s (UE2 on PSA-A: 2 block times after the
+# last full mark); PSA-A full again within 10 s: UE1 back to PSA-B, block of PSA-A 120 s (decision log blocked_a).
+20 rate a 3
+175 end

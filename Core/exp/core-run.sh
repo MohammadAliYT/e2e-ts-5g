@@ -212,7 +212,7 @@ run_one() { # <mode> <run number>
   export VALID_LOG=$run/valid.txt; : >"$VALID_LOG"
   ti_log=$run/ti.log; : >"$ti_log"; ti_sub=()
   {
-    echo "scenario=$name mode=$label run=$k N9_DELAY_MS=$N9_DELAY_MS CAM_DIR=$CAM_DIR CAM_RATE=$CAM_RATE SETTLE_S=$SETTLE_S PROBE_MS=$PROBE_MS RATE_B_MBIT=${RATE_B_MBIT:-none} HUB_INIT='$HUB_INIT'"
+    echo "scenario=$name mode=$label run=$k N9_DELAY_MS=$N9_DELAY_MS CAM_DIR=$CAM_DIR CAM_RATE=$CAM_RATE SETTLE_S=$SETTLE_S PROBE_MS=$PROBE_MS RATE_B_MBIT=${RATE_B_MBIT:-none} HUB_INIT='$HUB_INIT' UE1_EXTRA='${UE1_EXTRA:-}' UE2_EXTRA='${UE2_EXTRA:-}'"
     echo "git $(sudo -u "$user" git -C "$root" rev-parse --short HEAD)$(sudo -u "$user" git -C "$root" diff --quiet HEAD || echo ' + uncommitted changes')"
   } >"$run/settings.txt"
   echo "== $name, mode $label, run $k: $run"

@@ -1,0 +1,9 @@
+# Edge case (note phase5-stage5-two-flow section 13): fault (100 % loss on N6) on the exit of UE1.
+# Run with CAM_RATE=4M, no RATE_B_MBIT (the runner refuses fault and rate on the same exit), mode ctrl-min.
+# 20-40 s: fault on PSA-A (UE2: C3 to PSA-B; UE1: C2 sees 0 % delivered, to PSA-B after the UE2 move: one move at a
+# time). UE2 back to PSA-A by C4 after 40 s. 100-120 s: fault on PSA-B with UE1 on PSA-B: UE1 to PSA-A (C2).
+20 fault a on
+40 fault a off
+100 fault b on
+120 fault b off
+150 end

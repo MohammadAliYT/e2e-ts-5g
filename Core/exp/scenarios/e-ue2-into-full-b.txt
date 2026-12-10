@@ -1,0 +1,13 @@
+# Edge case (note phase5-stage5-two-flow section 13): UE2 moves to PSA-B while PSA-B is full for UE1.
+# Run with CAM_RATE=4M RATE_B_MBIT=6, mode ctrl-min. 20-35 s: PSA-A 3 Mbit/s (UE1 to PSA-B, PSA-A blocked for UE1
+# until about 83 s). 40-90 s: PSA-B 3 Mbit/s (PSA-B full for UE1; UE1 stays: PSA-A blocked, UE2 not on PSA-B).
+# 50-90 s: 10 ms N9 delay on PSA-A (C1 moves UE2 to the full PSA-B about 53 s).
+# Expected (unit test test_robot_into_full_b_then_camera_leaves): after the UE2 move, UE1 leaves PSA-B (robot first),
+# to the blocked PSA-A. Measure: UE2 deadline misses from the UE2 move to the UE1 move.
+20 rate a 3
+35 rate a off
+40 rate b 3
+50 n9 10
+90 n9 0
+90 rate b off
+140 end
