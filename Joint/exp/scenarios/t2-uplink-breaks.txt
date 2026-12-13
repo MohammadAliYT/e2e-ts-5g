@@ -1,0 +1,21 @@
+# Test 2 (notes/phase6-joint-controller.md section 4): the uplink of DU2, the cell of UE2, gets bad fast. Test 5 has the slow
+# case (1 dB each 5 s). The core stays good. DU1 is 5 dB weaker for UE2: a usable target (E2E_DEG_MAX_GAP_DB 6).
+# 30 to 38 s: noise at DU2 from -56 to -48 dBFS, 1 dB per second. 90 s: the noise is gone.
+# First version (13 Dec, 3 runs at 19:00): -48 dBFS at once. UE2 lost its link after 0.9 s, before any rule can act, and the
+#   hub was too slow (rt 0.903) when the noise went away. Such a break is outside of what a handover can repair.
+# Expected: a handover of UE2 to DU1 before its link breaks, no PSA change. joint-new: back to DU2 about 5 to 10 s after 90 s.
+#   ran, both, joint: no way back (the left cell is blocked for 300 s).
+# Wrong: a PSA change, or a handover to DU2 during the noise.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 noise du2 -56
+31 noise du2 -55
+32 noise du2 -54
+33 noise du2 -53
+34 noise du2 -52
+35 noise du2 -51
+36 noise du2 -50
+37 noise du2 -49
+38 noise du2 -48
+90 noise du2 -75
+120 end

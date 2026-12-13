@@ -1,0 +1,12 @@
+# Test 4 (notes/phase6-joint-controller.md section 4): PSA-A gets full. The radio stays good.
+# 30 to 80 s: PSA-A passes only 1 Mbit/s. UE1 (1 Mbit/s payload) and UE2 (about 0.3 Mbit/s with its probe) need more, so UE1
+#   loses packets and UE2 waits in the same queue (at most 50 ms, Core/exp/lib/rate.sh). A lower limit and not a larger upload:
+#   a larger upload of UE1 also disturbs the uplink of UE2 (section 4, start state). PSA-B passes 6 Mbit/s.
+# Expected: UE1 to PSA-B 1 to 4 s after 30 s; UE2 stays on PSA-A, which is then no longer full. UE1 comes back for a trial about
+#   120 s after the last full mark (Core/ctrl/decide/rules.py _camera: 2 x 60 s while UE2 is on PSA-A). No handover.
+# Wrong: a handover, or UE2 moves.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 rate a 1
+80 rate a off
+170 end

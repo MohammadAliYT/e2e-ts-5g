@@ -1,0 +1,33 @@
+# Test 1 (notes/phase6-joint-controller.md section 4): UE2 walks from DU2 to DU1 and back. The core stays good.
+# 20 to 80 s: the way there, one step each 5 s (as part B of tools/scenarios/s1.txt, 10 dB at the start, 15 dB at the end).
+# 95 to 150 s: the way back. 15 dB and not 30 dB as in S1: the link of the old cell gets bad at about 25 dB, and a lost link
+# would end the traffic of UE2 in the modes without handover.
+# Expected: one handover to DU1, one back to DU2 (coverage rule: 3 dB in 2 reports, hold 10 s). No PSA change.
+# Wrong: a PSA change, or more than two handovers.
+init loss ue1 du2 10
+init loss ue2 du1 10
+20 loss ue2 du1 6
+25 loss ue2 du1 3
+30 loss ue2 du1 0
+35 loss ue2 du2 1
+40 loss ue2 du2 2
+45 loss ue2 du2 3
+50 loss ue2 du2 4
+55 loss ue2 du2 5
+60 loss ue2 du2 6
+65 loss ue2 du2 8
+70 loss ue2 du2 10
+75 loss ue2 du2 15
+95 loss ue2 du2 10
+100 loss ue2 du2 6
+105 loss ue2 du2 3
+110 loss ue2 du2 0
+115 loss ue2 du1 1
+120 loss ue2 du1 2
+125 loss ue2 du1 3
+130 loss ue2 du1 4
+135 loss ue2 du1 5
+140 loss ue2 du1 6
+145 loss ue2 du1 8
+150 loss ue2 du1 10
+165 end

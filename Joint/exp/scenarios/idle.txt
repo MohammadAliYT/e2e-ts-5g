@@ -1,0 +1,2 @@
+# Runner test: no event. Both UEs stay in their cell and on PSA-A. Expected: no move in any mode.
+60 end

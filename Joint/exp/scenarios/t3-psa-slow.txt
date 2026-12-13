@@ -1,0 +1,9 @@
+# Test 3 (notes/phase6-joint-controller.md section 4): PSA-A gets slow. The radio stays good.
+# 30 to 80 s: PSA-A is 10 ms slower (N9), so UE2 misses its 10 ms deadline on PSA-A (as Core/exp/scenarios/c1-delay.txt).
+# Expected: UE2 to PSA-B 2 to 4 s after 30 s, back to PSA-A 10 to 15 s after 80 s. UE1 stays. No handover.
+# Wrong: a handover, or UE1 moves.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 n9 10
+80 n9 0
+115 end

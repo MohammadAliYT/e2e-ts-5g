@@ -1,0 +1,22 @@
+# Radio first, core later (order of test 5 in notes/phase6-joint-controller.md). Same events as pilot P1.
+# 20 to 70 s: the uplink noise at DU2 (cell of UE2) rises 1 dB each 5 s (part of tools/scenarios/s4b.txt).
+# 80 to 120 s: PSA-A is 10 ms slower. 95 to 120 s: UE1 sends 4 Mbit/s more.
+# P1 (both controllers, 12 Dec): UE2 to DU1 at 44 s, UE2 to PSA-B at 83 s, UE2 back to PSA-A at 131 s.
+init loss ue1 du2 10
+init loss ue2 du1 5
+20 noise du2 -56
+25 noise du2 -55
+30 noise du2 -54
+35 noise du2 -53
+40 noise du2 -52
+45 noise du2 -51
+50 noise du2 -50
+55 noise du2 -49
+60 noise du2 -48
+65 noise du2 -47
+70 noise du2 -46
+80 n9 10
+95 cam-load 4
+120 n9 0
+120 cam-load off
+140 end

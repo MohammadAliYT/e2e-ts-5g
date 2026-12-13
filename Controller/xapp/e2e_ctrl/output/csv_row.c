@@ -80,7 +80,8 @@ void csv_row_write(FILE* f, int64_t t_s, int64_t t_rel, size_t du_no, du_info_t 
   num(f, mac ? u->w_ul_mcs / nm : NAN, mac, "%.1f");
   num(f, mac ? u->w_dl_bler / nm : NAN, mac, "%.4f");
   num(f, mac ? u->w_ul_bler / nm : NAN, mac, "%.4f");
-  num(f, mac ? u->w_pusch_snr / nm : NAN, mac, "%.1f");
+  /* 3 decimals: the joint controller compares the median with a limit (10 dB); with 1 decimal 9.96 reads as 10.0 */
+  num(f, mac ? u->w_pusch_snr / nm : NAN, mac, "%.3f");
   num(f, mac ? u->w_pucch_snr / nm : NAN, mac, "%.1f");
   num(f, u->w_kpm_dl_thp, kpm, "%.0f");
   num(f, u->w_kpm_ul_thp, kpm, "%.1f");
