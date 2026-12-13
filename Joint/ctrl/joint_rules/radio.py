@@ -151,11 +151,13 @@ def rules(t, e, s, cfg):
     return degradation(t, e, s, cfg) or cov
 
 
-def run(snap, mem, stab, cfg):
-    """One decision per UE of the snapshot, in its order. mem: UE -> RadioMem, stab: UE -> RadioStab."""
+def run(snap, mem, stab, cfg, margins=None):
+    """One decision per UE of the snapshot, in its order. mem: UE -> RadioMem, stab: UE -> RadioStab.
+    margins: UE -> coverage margin in dB, only for the UEs that do not use cov_margin_db (share_du.py)."""
     out, taken = [], set()
     for u, e in snap.entities.items():
-        d = dict(rules(snap.t, e, mem[u], cfg), ue=u, blocked_by="")
+        c = dict(cfg, cov_margin_db=margins[u]) if margins and u in margins else cfg
+        d = dict(rules(snap.t, e, mem[u], c), ue=u, blocked_by="")
         if d["action"] == "MOVE":
             d["blocked_by"] = stab[u].check(snap, e, d["target"], cfg)
             if not d["blocked_by"]:

@@ -1,0 +1,44 @@
+# Joint story (Ali, 13 Dec 2026): radio and core problems of both UEs in one run. Start and end: UE1 on DU1, UE2 on DU2, both on
+# PSA-A. First run 13 Dec 20:40, before E2E_SHARE_DU: one wrong handover of UE2 at 35 s and two lost links of UE2. Expected moves (times: start values from tests 1 to 4 and the simulation, case joint-story of sim_joint.py):
+#   1.  0 to 20 s   all good                                         no move
+#   2. 20 to 35 s   UE1 walks to DU2                                 UE1 to DU2, about 28 to 30 s (joins UE2 at 0 dB)
+#   3. 50 s         PSA-A passes only 1 Mbit/s: full                 UE1 to PSA-B, about 52 s
+#   4. 60 to 78 s   UE1 walks back                                   UE1 to DU1, about 80 s (leaves UE2 at 8 dB); it keeps PSA-B
+#      90 s         PSA-A is not full any more
+#   5. 100 to 108 s noise at DU2 from -56 to -48 dBFS, and at 106 s  UE2 to DU1 first, then to PSA-B, about 106 to 112 s
+#      PSA-A 10 ms slower, about when the handover of UE2 starts
+#                   UE1 tries PSA-A again 60 s after the full mark   UE1 to PSA-A, about 112 to 116 s: slow is no problem for UE1
+#   6. 135 s        the noise is gone                                UE2 to DU2, about 141 to 144 s
+#      140 s        PSA-A is fast again                              UE2 to PSA-A, about 150 to 154 s
+# Wrong: UE2 changes the PSA because of the radio only (before 106 s), a handover because of the core only, two moves at the same
+#   time, a move that is not in this list, or a lost link.
+init loss ue1 du2 10
+init loss ue2 du1 5
+20 loss ue1 du2 6
+23 loss ue1 du2 3
+26 loss ue1 du2 0
+29 loss ue1 du1 2
+32 loss ue1 du1 4
+35 loss ue1 du1 6
+50 rate a 1
+60 loss ue1 du1 4
+63 loss ue1 du1 2
+66 loss ue1 du1 0
+69 loss ue1 du2 2
+72 loss ue1 du2 4
+75 loss ue1 du2 6
+78 loss ue1 du2 10
+90 rate a off
+100 noise du2 -56
+101 noise du2 -55
+102 noise du2 -54
+103 noise du2 -53
+104 noise du2 -52
+105 noise du2 -51
+106 noise du2 -50
+106 n9 10
+107 noise du2 -49
+108 noise du2 -48
+135 noise du2 -75
+140 n9 0
+175 end

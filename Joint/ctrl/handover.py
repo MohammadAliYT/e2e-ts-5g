@@ -20,6 +20,7 @@ from joint_rules import late
 from joint_rules import left_du
 from joint_rules import order
 from joint_rules import radio
+from joint_rules import share_du
 from snapshot import Pending
 
 CMD_DEFAULT = "/tmp/e2e_ctrl.cmd"
@@ -81,7 +82,7 @@ class Radio:
         names = {"ran_hold_s": "hold_s", "ran_fail_block_s": "fail_block_s", "ran_confirm_s": "confirm_s"}
         self.f.write("# joint controller: radio decisions\n# settings: "
                      + " ".join(f"{names.get(k, k)}={cfg[k]:g}" for k in cfg["radio_names"]) + " load=0 load_moves=0"
-                     + f" early_ho={cfg['early_ho']} noise_block={cfg['noise_block']}\n")
+                     + f" early_ho={cfg['early_ho']} noise_block={cfg['noise_block']} share_du={cfg['share_du']}\n")
         self.w = csv.writer(self.f)
         self.w.writerow(COLUMNS)
 
@@ -97,10 +98,11 @@ class Radio:
             snap = radio_inputs.snapshot(sec, met, serving, pend)
             if "ue2" in met:
                 self.ue2_snr, self.ue2_t = met["ue2"]["ul_snr_raw"], sec
+            share = share_du.margins(snap, self.cfg) if self.cfg["share_du"] == "on" else None
             self.sec = sec
             for m in self.mem.values():
                 m.block_left(m.deg_block, sec)      # each second: the block can end also when no rule asks for that DU
-            self.rows.append((sec, snap, radio.run(snap, self.mem, self.stab, self.cfg)))
+            self.rows.append((sec, snap, radio.run(snap, self.mem, self.stab, self.cfg, share)))
         for u in list(self.pipe.req):       # a UE without rows: only the time limit counts
             self._result(u, None, t, done)
         return done

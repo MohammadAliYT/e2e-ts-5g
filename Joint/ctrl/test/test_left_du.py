@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Unit tests of the noise input (noise.py) and of the block of the left DU (joint_rules/left_du.py). No lab.
+"""Unit tests of the noise input (noise.py) and of the block of the left DU (joint_rules/left_du.py),
+and of the margins of share_du.py. No lab.
 Usage: python3 -I -B Joint/ctrl/test/test_left_du.py"""
 import os
 import sys
@@ -10,7 +11,7 @@ _here = os.path.dirname(os.path.abspath(__file__))
 for _p in (os.path.join(_here, "..", "..", "..", "Core", "ctrl"), os.path.join(_here, "..")):
     sys.path.insert(0, _p)
 import noise                        # noqa: E402
-from joint_rules import left_du     # noqa: E402
+from joint_rules import left_du, share_du     # noqa: E402
 
 CFG = {"noise_db": 6, "noise_s": 5, "left_block_s": 60, "deg_block_s": 300}
 
@@ -77,6 +78,16 @@ class Block(unittest.TestCase):
         n.v = None
         self.assertEqual(m.block_left("du2", 130), 30)
         self.assertEqual(m.block_left("du2", 160), 0)
+
+
+class Margins(unittest.TestCase):
+    def test_join_and_leave(self):
+        def play(**du):
+            ents = {u: type("E", (), {"serving": d})() for u, d in du.items()}
+            return share_du.margins(type("S", (), {"entities": ents})(), {"join_margin_db": 0, "leave_margin_db": 8})
+        self.assertEqual(play(ue1="du1", ue2="du2"), {"ue1": 0, "ue2": 0})
+        self.assertEqual(play(ue1="du2", ue2="du2"), {"ue1": 8})
+        self.assertEqual(play(ue1="du1"), {})
 
 
 class Input(unittest.TestCase):
