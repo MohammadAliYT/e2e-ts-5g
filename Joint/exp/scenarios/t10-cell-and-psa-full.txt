@@ -1,0 +1,27 @@
+# Test 10 (notes/phase6-joint-controller.md section 4): the upload of UE1 fills its cell and its PSA.
+# Pilot 14 Dec 10:29 (joint-new, 1 valid run): the expected moves at 22.6, 45.9 and 166.9 s. 50 to 95 s: cell_prb_ul 78 % (median),
+#   UE1 13.0 Mbit/s without loss, UE2 63 % of UL on time. UE2 had 63 % already with the noise alone (36 to 44 s).
+# 20 s: UE2 moves near DU1 (jump of t8-core-in-handover), so both UEs share DU1. PSA-A passes 10 Mbit/s and PSA-B 20 Mbit/s: the
+#   6 Mbit/s of the runner (RATE_B_MBIT) would be full too, and the PSA change could not help. The limit of PSA-B is a step of
+#   this file, so a batch with other tests does not need another RATE_B_MBIT.
+# 35 s: noise at DU1, as tools/scenarios/s3.txt: UL SNR 14.9 dB, so about 14 Mbit/s fill the cell (S3 runs of 5 Dec: UE1 alone
+#   with 14 Mbit/s: 85 % of the UL PRBs; two UEs with 24 Mbit/s: 82 %).
+# 45 to 95 s: second upload of UE1, 1 + 12 = 13 Mbit/s: more than PSA-A passes, just less than the cell can carry.
+# Recovery: the load first (95 s), then the noise (100 s).
+# Expected (joint-new): UE2 to DU1 about 23 s, UE1 to PSA-B about 47 s, UE1 back to PSA-A about 168 s (120 s after the last full
+#   mark, as t4-psa-full). joint: the same, the PSA change about 1 s later.
+# The PSA change must help: UE1 loses < 5 % from 50 to 95 s. Compare the on-time share of UE2 from 50 to 95 s with 36 to 44 s.
+# The load must fill the cell: cell_prb_ul of DU1 >= 75 % from 50 to 95 s (ran.csv), else the run does not show test 10.
+# Modes none and core: UE2 stays on DU2 and the cell has one UE, so compare only ran, both, joint and joint-new.
+# Wrong: a handover after 30 s, UE2 changes its PSA, or UE1 goes back to PSA-A before 95 s.
+init loss ue1 du2 10
+init loss ue2 du1 5
+20 loss ue2 du1 0
+20 loss ue2 du2 5
+20 rate a 10
+20 rate b 20
+35 noise du1 -57
+45 cam-load 12
+95 cam-load off
+100 noise du1 -75
+185 end
