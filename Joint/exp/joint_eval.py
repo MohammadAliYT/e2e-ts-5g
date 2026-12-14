@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Evaluation of one run of the joint runner (Joint/exp/joint-run.sh). Offline: reads only the run folder.
 
-  joint_eval.py checks  <run>                   prints the checks J1 to J5 ("Jn PASS|FAIL <detail>")
+  joint_eval.py checks  <run>                   prints the checks J1 to J5 ("Jn PASS|FAIL <detail>") and the mark J6
+                                                ("J6 PASS|NOTE <detail>"): a NOTE does not make the run invalid
   joint_eval.py results <run> <summary.csv> <valid yes|no> <reason>
                                                 writes kpi.txt, moves.csv, labels.csv; adds one line to the summary
 
@@ -86,7 +87,14 @@ class Run:
         return [t[0] for t in out if t and self.inside(t[0])]
 
     def lost(self, u):
-        return self.ue_times(u, "Initiating RRC re-establishment")
+        """Times at which the UE lost its link. Normal case: the UE starts an RRC re-establishment. Without one, but with
+        no link at the end (end_ue<u>=none), only the network saw the loss: the DU removed the UE after its UL failure
+        timer (OAI nr_mac_check_ul_failure), and the UE log has no line. Then: the last second with UL data in ran.csv."""
+        t = self.ue_times(u, "Initiating RRC re-establishment")
+        if not t and self.set.get(f"end_ue{u}") == "none":
+            t = [num(r["t_unix"]) for r in self.ran if r["cu_ue_id"] == str(u) and (num(r["ul_mbps"]) or 0) > 0
+                 and self.inside(num(r["t_unix"]))][-1:]
+        return t
 
 
 # --- moves -------------------------------------------------------------------------------------------------
@@ -234,6 +242,29 @@ def kpis(run):
 
 
 # --- checks --------------------------------------------------------------------------------------------------
+def cu_faults(run):
+    """Handovers that the CU never completed because it dropped late messages of the UE (runs of 13 and 14 Dec).
+    The CU changes to the new DU, then drops what still comes from the old DU (OAI f1ap_cu_rrc_message_transfer.c,
+    "unexpected DU UE ID"). In these runs it then never got the "handover complete", it kept the UE on the old DU for
+    36 s, and it got no measurement report of this UE any more. [(UE number, handover number of this UE)]"""
+    out, n, wait = [], {}, {}            # wait: UE -> True if the CU dropped a message since its handover started
+    for ln in text(run.f("cu.out")).splitlines():
+        if m := re.search(r"HO acknowledged: Send reconfiguration for UE (\d+)/", ln):
+            n[m[1]] = n.get(m[1], 0) + 1
+            wait[m[1]] = False
+        elif m := re.search(r"UE (\d+) Handover: trigger release", ln):
+            wait.pop(m[1], None)
+        elif "unexpected DU UE ID" in ln:   # the line does not name the UE
+            wait = {u: True for u in wait}
+        elif (m := re.search(r"UE (\d+): release request from source cell .* marking HO as complete", ln)) and wait.pop(m[1], False):
+            out.append((int(m[1]), n[m[1]]))
+    return out + [(int(u), n[u]) for u, dropped in wait.items() if dropped]   # not released before the end of the log
+
+
+def cu_note(run):
+    return ", ".join(f"UE{u} handover {k}" for u, k in cu_faults(run))
+
+
 def checks(run):
     """[(name, passed, detail)]"""
     res, secs = [], run.tend - run.t0
@@ -278,6 +309,8 @@ def results(run, summary, valid, why):
     row = {k: "-" for k in SUMMARY}
     row.update(time=time.strftime("%Y-%m-%dT%H:%M:%S"), scenario=run.set.get("scenario", "-"), mode=run.mode or "-",
                run=run.set.get("run", "-"), valid=valid, why=why, dir=os.path.basename(run.dir))
+    if cu_note(run):   # a mark: the column "valid" does not change
+        row["why"] = ";".join(x for x in (why, f"J6 NOTE CU fault: {cu_note(run)}".replace(",", ";")) if x)
     m = re.search(r"^V6 \w+ hub rt min ([0-9.]+)", text(run.f("valid.txt")), re.M)
     row["rt_min"] = m[1] if m else "-"
     if run.t0 and run.tend:
@@ -313,7 +346,8 @@ def results(run, summary, valid, why):
         if new:
             w.writeheader()
         w.writerow(row)
-    print(f"   valid {valid}{f' ({why})' if why else ''} | rt {row['rt_min']} | UE2 within 10 ms UL {row['ue2_ul_in10']} % "
+    shown = f" ({row['why']})" if row["why"] else ""
+    print(f"   valid {valid}{shown} | rt {row['rt_min']} | UE2 within 10 ms UL {row['ue2_ul_in10']} % "
           f"DL {row['ue2_dl_in10']} %, longest outage {row['ue2_outage_ms']} ms | UE1 {row['ue1_mbps']} Mbit/s, loss "
           f"{row['ue1_loss_pct']} % | both good {row['both_ok_pct']} % | session kept {row['session_kept']}")
 
@@ -323,6 +357,8 @@ def main():
     if sys.argv[1] == "checks":
         for name, ok, detail in checks(run):
             print(name, "PASS" if ok else "FAIL", detail)
+        note = cu_note(run)
+        print("J6", "NOTE" if note else "PASS", f"handovers that the CU never completed (late message dropped): {note or 'none'}")
     else:
         results(run, *sys.argv[3:6])
     return 0

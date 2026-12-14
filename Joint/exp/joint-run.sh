@@ -21,7 +21,7 @@
 #             and joint-new: only CORE_ENV (the xApp has no rules there; all values: Joint/ctrl/jconfig.py).
 # A3_MARGIN=60: with the default of 8 dB the CU hands over by itself (rrc_gNB_a3_report_only.c, emergency_reason).
 #   Pilot P4 (13 Dec): no handover by the CU with 60 dB.
-# Checks: V1 to V6, V9, V11 to V15 of the core runner (Core/exp/lib/valid.sh) and J1 to J5 (Joint/exp/joint_eval.py).
+# Checks: V1 to V6, V9, V11 to V15 of the core runner (Core/exp/lib/valid.sh) and J1 to J6 (Joint/exp/joint_eval.py; J6 only marks a run).
 #   Not used: V10 (no handover allowed; replaced by J2), V7 (same session) and V8 (both traffic results): a UE that
 #   loses its link is a result of the mode. The answer of V7 is the summary column session_kept; J5 replaces V8.
 # Files of a run and their columns: Joint/exp/DATA.md.

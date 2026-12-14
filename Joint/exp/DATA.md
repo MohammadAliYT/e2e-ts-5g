@@ -72,7 +72,7 @@ Abbreviations: BLER = block error rate, BSR = buffer status report, CU = central
 
 `moves.csv`, one row per handover or PSA change: `t`, `s` (s since the start), `ue`, `kind` (`cell` = handover, `exit` = PSA change), `target`, `rule`, `result` (`confirmed`, `not confirmed`, `refused`), `confirm_s`, `last_event` and `s_after_event` (time since the last event of any type, not always its cause).
 
-`kpi.txt` and `results/joint/summary.csv`: definitions and limits in the header of `Joint/exp/joint_eval.py`. `ue1_link_lost` and `ue2_link_lost` count the lost radio links (RRC re-establishments). `ue1_end` and `ue2_end` give the DU at the end, `none` = no link. `session_kept` = same IP address and no new session at the core.
+`kpi.txt` and `results/joint/summary.csv`: definitions and limits in the header of `Joint/exp/joint_eval.py`. `ue1_link_lost` and `ue2_link_lost` count the lost radio links (RRC re-establishments; 1 also if the UE started none, but the DU removed it and `end_ueN=none`). `ue1_end` and `ue2_end` give the DU at the end, `none` = no link. `session_kept` = same IP address and no new session at the core. `why` = the failed checks. It can also have `J6 NOTE CU fault` in a valid run: the CU never completed a handover of this UE, and after that it got no measurement report from it.
 
 ## 6. Settings and health of the run
 

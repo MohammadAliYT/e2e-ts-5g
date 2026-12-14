@@ -1,0 +1,24 @@
+# Test 7 (notes/phase6-joint-controller.md section 4): radio and core get bad in the same second. DRAFT, no lab run yet.
+# 30 s: PSA-A is 10 ms slower, and the noise at DU2 starts: -56 to -48 dBFS in 8 s (as t2-uplink-breaks).
+# Recovery: the radio first (80 s), then the core (100 s). The opposite order of test 6.
+# Expected (joint-new): one handover of UE2 to DU1 and one PSA change to PSA-B, both between 32 and 40 s, one after the other.
+#   Back to DU2 about 86 s, back to PSA-A about 112 s. joint: no way back to DU2 (blocked for 300 s).
+# Order: free (Ali, 14 Dec). Both moves are needed. The simulation with the UL SNR of the lab (14 Dec) gives the PSA change first
+#   (about 33 s, handover about 35 to 38 s): UE2 needs about 5 s of weak uplink for a handover, and 3 s of late packets for C1.
+#   The handover comes first only if the core gets slow 5 s or more after the start of the noise.
+# Wrong: more than one handover or PSA change before 80 s, two moves at the same time, a lost link, or UE1 moves.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 n9 10
+30 noise du2 -56
+31 noise du2 -55
+32 noise du2 -54
+33 noise du2 -53
+34 noise du2 -52
+35 noise du2 -51
+36 noise du2 -50
+37 noise du2 -49
+38 noise du2 -48
+80 noise du2 -75
+100 n9 0
+130 end

@@ -165,6 +165,53 @@ class RecordedP4(unittest.TestCase):
             shutil.rmtree(d)
 
 
+def joint_run(name):
+    """A recorded run of the joint runner (only read)."""
+    d = os.path.join(ROOT, "results", "joint", name)
+    if not os.path.isdir(d):
+        raise unittest.SkipTest(f"no recorded run {name}")
+    return joint_eval.Run(d)
+
+
+class RecordedJoint(unittest.TestCase):
+    def test_lost_link_without_reestablishment(self):
+        """The DU removed UE1 (UL dead at 52 s), the UE log has no re-establishment: a result, not a missing log."""
+        run = joint_run("radio-then-core-core-20261214-012508")
+        self.assertEqual([c for c in joint_eval.checks(run) if not c[1]], [])
+        self.assertEqual([round(t - run.t0) for t in run.lost(1)], [52])
+        self.assertEqual(run.lost(2), [])
+
+    def test_missing_radio_log_still_fails(self):
+        """The same gap, but UE1 has a link at the end: the log is incomplete (J4), and so is its traffic result (J5)."""
+        run = joint_run("radio-then-core-core-20261214-012508")
+        run.set["end_ue1"] = "du1"
+        self.assertEqual([c[0] for c in joint_eval.checks(run) if not c[1]], ["J4", "J5"])
+
+    def test_cu_fault(self):
+        for name in ("joint-story-joint-20261214-082704", "joint-story-ran-20261213-212847"):
+            run = joint_run(name)
+            self.assertEqual(joint_eval.cu_faults(run), [(2, 1)])
+            self.assertEqual([c for c in joint_eval.checks(run) if not c[1]], [])   # a mark only
+        self.assertEqual(joint_eval.cu_faults(joint_run("joint-story-joint-20261214-060043")), [])
+
+
+class CuFault(unittest.TestCase):
+    ACK, REL = "HO acknowledged: Send reconfiguration for UE 2/RNTI 7815...", "UE 2 Handover: trigger release on cell PCI 1"
+    DROP = "unexpected DU UE ID 37142 received, expected it to be 30741"
+
+    def faults(self, *lines):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "cu.out"), "w") as f:
+                f.write("\n".join(lines))
+            return joint_eval.cu_faults(joint_eval.Run(d))
+
+    def test_cases(self):
+        self.assertEqual(self.faults(self.ACK, self.REL, self.ACK, self.DROP), [(2, 2)])
+        self.assertEqual(self.faults(self.ACK, self.DROP, self.REL), [])     # message dropped, handover completed
+        self.assertEqual(self.faults(self.ACK), [])                          # not completed for another reason
+        self.assertEqual(self.faults(self.DROP, self.ACK, self.REL), [])
+
+
 class EmptyRun(unittest.TestCase):
     def test_invalid_start(self):
         with tempfile.TemporaryDirectory() as d:

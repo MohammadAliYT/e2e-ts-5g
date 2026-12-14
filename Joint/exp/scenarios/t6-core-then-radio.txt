@@ -1,0 +1,21 @@
+# Test 6 (notes/phase6-joint-controller.md section 4): core first, radio 30 s later. The opposite order of test 5. DRAFT, no lab run yet.
+# 30 s: PSA-A is 10 ms slower (as t3-psa-slow). 60 to 68 s: noise at DU2 from -56 to -48 dBFS (as t2-uplink-breaks).
+# Recovery: the core first (100 s), then the radio (130 s).
+# Expected (joint-new): UE2 to PSA-B about 32 s, to DU1 about 66 s, back to PSA-A about 112 s, back to DU2 about 136 s.
+#   joint: the same until 112 s, the handover about 69 s, and no way back to DU2 (blocked for 300 s).
+# Wrong: UE2 loses PSA-B at the handover, a second PSA change during the noise, or UE1 moves.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 n9 10
+60 noise du2 -56
+61 noise du2 -55
+62 noise du2 -54
+63 noise du2 -53
+64 noise du2 -52
+65 noise du2 -51
+66 noise du2 -50
+67 noise du2 -49
+68 noise du2 -48
+100 n9 0
+130 noise du2 -75
+160 end

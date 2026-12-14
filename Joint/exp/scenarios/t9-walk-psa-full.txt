@@ -1,0 +1,29 @@
+# Test 9 (notes/phase6-joint-controller.md section 4): UE1 walks into the cell of UE2 while its PSA is full. DRAFT, no lab run yet.
+# 30 to 45 s: UE1 walks from DU1 to DU2 (steps of joint-story). 38 s: PSA-A passes only 1 Mbit/s (as t4-psa-full), about when UE1
+#   reaches the border. In joint-story the same two problems are 20 s apart.
+# Recovery: the core first (80 s), then UE1 walks back (90 to 108 s).
+# Expected (joint-new): UE1 to DU2 and to PSA-B, both between 38 and 43 s, one after the other, the order is free. Back to DU1 about
+#   111 s (it leaves UE2 at 8 dB), back to PSA-A about 160 s (120 s after the last full mark, as t4-psa-full).
+#   joint: PSA-B about 41 s, DU2 about 45 s, back to DU1 about 105 s.
+#   In joint and ran UE2 can also leave DU2 about 43 to 47 s, because UE1 disturbs it from the border (joint-story: 1 of 5 runs of
+#   joint and 2 of 5 of ran on 14 Dec). This is a wrong move of these modes, not an error of the run.
+# UE2 must not be harmed: compare its on-time share from 45 to 80 s with 20 to 30 s.
+# Wrong: UE2 moves, two moves at the same time, UE1 goes back and forth, or UE2 loses its link.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 loss ue1 du2 6
+33 loss ue1 du2 3
+36 loss ue1 du2 0
+38 rate a 1
+39 loss ue1 du1 2
+42 loss ue1 du1 4
+45 loss ue1 du1 6
+80 rate a off
+90 loss ue1 du1 4
+93 loss ue1 du1 2
+96 loss ue1 du1 0
+99 loss ue1 du2 2
+102 loss ue1 du2 4
+105 loss ue1 du2 6
+108 loss ue1 du2 10
+180 end
