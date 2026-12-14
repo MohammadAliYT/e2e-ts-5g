@@ -20,12 +20,12 @@ import timeline    # noqa: E402
 
 class Timeline(unittest.TestCase):
     def test_same_time_and_order(self):
-        init, end, steps = timeline.parse("30 loss ue1 du2 6\n20 n9 10 # slow\n20 noise du2 -50\n60 end\ninit loss ue2 du1 5\n")
+        init, end, steps = timeline.parse("30 loss ue1 du2 6\n20 n9 10 # slow\n20 n9 b 5\n20 noise du2 -50\n60 end\ninit loss ue2 du1 5\n")
         self.assertEqual((init, end), (["loss ue2 du1 5"], 60))
-        self.assertEqual(steps, [(20, ["n9 10"], ["noise du2 -50"]), (30, [], ["loss ue1 du2 6"])])
+        self.assertEqual(steps, [(20, ["n9 10", "n9 b 5"], ["noise du2 -50"]), (30, [], ["loss ue1 du2 6"])])
 
     def test_errors(self):
-        for bad in ("20 n9 10\n", "10 n9 10\n60 end\n", "20 jump\n60 end\n", "20 loss ue3 du1 5\n60 end\n",
+        for bad in ("20 n9 10\n", "10 n9 10\n60 end\n", "20 jump\n60 end\n", "20 n9 c 10\n60 end\n", "20 n9 b\n60 end\n", "20 n9 cut\n60 end\n", "20 loss ue3 du1 5\n60 end\n",
                     "70 n9 0\n60 end\n", "20 fault a on\n30 rate a 3\n60 end\n", "60.5 end\n", "60 end\n70 end\n",
                     "20 noise du1 50\n60 end\n"):
             with self.assertRaises(timeline.TimelineError, msg=bad):
@@ -139,6 +139,11 @@ class RecordedP1(unittest.TestCase):
         self.assertEqual([(r[3], r[4], r[7], r[8]) for r in rows],
                          [("0", "yes", "0.0", "80.0"), ("10", "no", "80.0", "120.0"), ("0", "yes", "120.0", "140.0")])
 
+    def test_labels_psa_b(self):
+        self.run_.events[2]["target"] = "b"         # 80 s
+        rows = [r for r in joint_eval.labels(self.run_) if r[1:3] == ["n9", "b"]]
+        self.assertEqual([(r[3], r[4], r[7], r[8]) for r in rows], [("0", "yes", "0.0", "80.0"), ("10", "no", "80.0", "140.0")])
+
     def test_summary(self):
         s = os.path.join(self.dir, "summary.csv")
         joint_eval.results(self.run_, s, "yes", "")
@@ -181,6 +186,11 @@ class RecordedJoint(unittest.TestCase):
         self.assertEqual([round(t - run.t0) for t in run.lost(1)], [52])
         self.assertEqual(run.lost(2), [])
 
+    def test_no_lost_link_after_a_read_error(self):
+        """end_ue2=none, but UE2 sent data until the last second: the runner read the file of the DU while it was empty."""
+        run = joint_run("psa-b-worse-joint-new-20261214-145950")
+        self.assertEqual((run.set["end_ue2"], run.lost(2)), ("none", []))
+
     def test_missing_radio_log_still_fails(self):
         """The same gap, but UE1 has a link at the end: the log is incomplete (J4), and so is its traffic result (J5)."""
         run = joint_run("radio-then-core-core-20261214-012508")
@@ -210,6 +220,32 @@ class CuFault(unittest.TestCase):
         self.assertEqual(self.faults(self.ACK, self.DROP, self.REL), [])     # message dropped, handover completed
         self.assertEqual(self.faults(self.ACK), [])                          # not completed for another reason
         self.assertEqual(self.faults(self.DROP, self.ACK, self.REL), [])
+
+
+class LostCommand(unittest.TestCase):
+    ACK = "[NR_RRC] HO acknowledged: Send reconfiguration for UE 2/RNTI %s..."
+    GOT = "1797247377.005652 [NR_RRC] [UE 0] RNTI 0x%s Processing reconfigurationWithSync"
+
+    def run_with(self, d, cu, ue2):
+        for name, lines in (("cu.out", cu), ("ue2.log", ue2)):
+            with open(os.path.join(d, name), "w") as f:
+                f.write("\n".join(lines))
+        return joint_eval.Run(d)
+
+    def test_cases(self):
+        sent = [self.ACK % "45eb", self.ACK % "0a52"]      # the CU writes 4 digits, the UE no leading zero
+        for ue2, want in (([self.GOT % "45eb", self.GOT % "a52"], []), ([self.GOT % "45eb"], [(2, 2)]),
+                          ([self.GOT % "a52"], [(2, 1)]), ([], [])):      # no UE log: no mark
+            with tempfile.TemporaryDirectory() as d:
+                self.assertEqual(joint_eval.lost_commands(self.run_with(d, sent, ue2)), want)
+
+    def test_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            run, s = self.run_with(d, [self.ACK % "b2a5"], ["no command"]), os.path.join(d, "summary.csv")
+            joint_eval.results(run, s, "yes", "")
+            with open(s) as f:
+                row = next(csv.DictReader(f))
+            self.assertEqual((row["valid"], row["why"]), ("yes", "J7 NOTE command lost: UE2 handover 1"))
 
 
 class EmptyRun(unittest.TestCase):

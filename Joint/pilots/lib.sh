@@ -50,6 +50,7 @@ pilot_cleanup() {
   m_stop_all
   n9_del; fault_del; rate_del; m_chain_del
   cp "$root"/results/lab/{cu.out,hub.out,ric.out} "$(ue_log 1)" "$(ue_log 2)" "$root"/results/core/{smf,nef}.log "$run/" 2>/dev/null
+  cp "$root"/results/f1-smoke/du1/du1.log "$root"/results/f1-smoke/du2/du2.log "$run/" 2>/dev/null   # 14 Dec: needed for the lost command of P5
   "$root/tools/lab-down.sh" >/dev/null 2>&1
   chown -R "$user": "$root/results/joint-pilots" 2>/dev/null
   rm -f /run/e2e-pilot.pid

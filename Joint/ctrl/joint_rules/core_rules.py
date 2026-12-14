@@ -15,7 +15,12 @@ in the process of the joint controller.
       link is lost. Reason: t2-uplink-breaks of 13 Dec 2026, the link of UE2 broke and C3 changed the PSA 6 times. The radio rules
       go first. Limit: a PSA fault while the radio is bad and no better cell exists is not repaired.
   C2 (UE1 leaves a full PSA) with E2E_FAST_PSA=on: waits one window if UE2 gets too few packets on the same PSA. The PSA can be
-      broken (C3 needs two windows), and UE2 goes first."""
+      broken (C3 needs two windows), and UE2 goes first.
+  C1, C2, C3 with E2E_TARGET_CHECK=on (Ali, 14 Dec 2026): a check of PSA-B before a move to it (the "target check" of ADR-001 section 2.4).
+      No move if its last echoes are all lost. C1 also: no move if PSA-B is not at least echo_ms faster than PSA-A. The move waits; the
+      count of the rule goes on, so it comes at once when PSA-B gets better. Without echo data of PSA-B: as before.
+      Limit: the echo ends at the PSA. A cut or a queue on N6 behind PSA-B is not seen before the move."""
+import math
 from dataclasses import replace
 
 import decide
@@ -48,6 +53,23 @@ def _c4(snap, e, s, cfg):
                 .replace("(ref ", "(UE2 on PSA-B ", 1))
 
 
+def target_bad(snap, d, cfg):
+    """Text if PSA-B is no good target for the move d, else "". A lost echo counts as slower than each other one."""
+    if cfg["target_check"] != "on" or d["action"] != "MOVE":        # MOVE is always to PSA-B
+        return ""
+    a, b = (snap.points[x].metrics.get("echo") or [] for x in "ab")
+    if len(b) < cfg["echo_n"]:
+        return ""
+    if all(v is None for v in b):
+        return "echo of PSA-B lost"
+    if d["rule"] != "C1" or len(a) < cfg["echo_n"]:
+        return ""
+    slow_b, fast_a = max(math.inf if v is None else v for v in b), min(math.inf if v is None else v for v in a)
+    if slow_b <= fast_a - cfg["echo_ms"]:
+        return ""
+    return f"PSA-B is not {cfg['echo_ms']:g} ms faster (echo of PSA-B {echo.text(b)} ms, of PSA-A {echo.text(a)} ms)"
+
+
 def install(mem, cfg, ue2_bad=lambda: ""):
     """mem: flow -> rule memory of this run. The order of the flows in decide.run (UE2 first) gives c3_streak of this window.
     ue2_bad: text if the radio of UE2 is bad, else "" (handover.Radio.ue2_bad)."""
@@ -63,4 +85,11 @@ def install(mem, cfg, ue2_bad=lambda: ""):
                 and mem["rob"].c3_streak == 1):
             return decide._held(d, f"UE2 gets too few packets on PSA-{rob.serving.upper()} too: C3 check first")
         return d
-    decide.RULES = {"rob": ue2_c3, "cam": ue1}
+
+    def checked(rule):
+        def f(snap, e, s, c):
+            d = rule(snap, e, s, c)
+            why = target_bad(snap, d, cfg)
+            return decide._held(d, why) if why else d
+        return f
+    decide.RULES = {"rob": checked(ue2_c3), "cam": checked(ue1)}

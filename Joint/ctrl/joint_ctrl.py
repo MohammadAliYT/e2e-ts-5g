@@ -102,6 +102,7 @@ def main():
     print(f"joint_ctrl: start {t_start:.3f}, {cfg['duration_s']:.0f} s, window {cfg['window_s']} s, "
           f"early_ho {cfg['early_ho']}, fast_psa {cfg['fast_psa']}, echo_return {cfg['echo_return']}, "
           f"noise_block {cfg['noise_block']}, radio_c3 {cfg['radio_c3']}, share_du {cfg['share_du']}, "
+          f"target_check {cfg['target_check']}, "
           f"calibration until {cal_end:.3f}", flush=True)
     flow_dir, k = {"rob": "ul", "cam": cfg["cam_dir"]}, 0
     while not stop:

@@ -16,6 +16,7 @@
   E2E_RADIO_C3           C3 waits while the uplink of UE2 is bad or its link is lost (joint_rules/core_rules.py)
   E2E_SHARE_DU           join early, leave late: margin of the coverage rule by the DU of the other UE (joint_rules/share_du.py)
       E2E_JOIN_MARGIN_DB=0, E2E_LEAVE_MARGIN_DB=8
+  E2E_TARGET_CHECK       (14 Dec 2026, Ali) no move to a PSA-B with lost echoes; C1 only to a PSA-B that is ECHO_MS faster (joint_rules/core_rules.py)
   E2E_CMD                command pipe of the xApp (default /tmp/e2e_ctrl.cmd)
   E2E_POLICY is not used: this program is the mode joint.
 
@@ -33,7 +34,7 @@ _RADIO = (("cov_margin_db", "3", 0, 30, False), ("cov_max_age_s", "2", 0.1, 10, 
           ("deg_ul_snr_db", "10", -10, 40, False), ("deg_windows", "2", 1, 10, True),
           ("ran_confirm_s", "10", 1, 60, False), ("deg_max_gap_db", "6", 0, 30, False), ("deg_block_s", "300", 0, 600, False))
 _SWITCHES = (("echo_rule", "on"), ("early_ho", "off"), ("fast_psa", "off"), ("echo_return", "off"), ("noise_block", "off"),
-             ("radio_c3", "off"), ("share_du", "off"))
+             ("radio_c3", "off"), ("share_du", "off"), ("target_check", "off"))
 _FAST = {"E2E_C1_WINDOWS": "2", "E2E_C2_WIN_S": "2", "E2E_C2_WINDOWS": "1"}
 _NUM = (("echo_ms", "2"), ("echo_n", "2"), ("echo_max_age_s", "3"), ("early_share_pct", "80"), ("early_snr_db", "13"),
         ("early_win_s", "5"), ("early_windows", "2"), ("c1_windows_no_echo", "3"), ("noise_db", "6"), ("noise_s", "5"),
@@ -64,8 +65,8 @@ def load():
         own[k] = config.env("E2E_" + k.upper(), d)
         if own[k] not in ("off", "on"):
             sys.exit(f"joint_ctrl: E2E_{k.upper()} must be off or on")
-    if own["echo_rule"] == "off" and "on" in (own["early_ho"], own["fast_psa"], own["echo_return"]):
-        sys.exit("joint_ctrl: E2E_EARLY_HO, E2E_FAST_PSA and E2E_ECHO_RETURN need the echo rule")
+    if own["echo_rule"] == "off" and "on" in (own["early_ho"], own["fast_psa"], own["echo_return"], own["target_check"]):
+        sys.exit("joint_ctrl: E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN and E2E_TARGET_CHECK need the echo rule")
     for k, d in _NUM:
         own[k] = float(config.env("E2E_" + k.upper(), d))
         if k in _INT:

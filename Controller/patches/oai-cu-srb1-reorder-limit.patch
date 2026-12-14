@@ -1,0 +1,36 @@
+diff --git a/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c b/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c
+index 4c946e4..a9a2a9a 100644
+--- a/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c
++++ b/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c
+@@ -522,6 +522,19 @@ void deliver_pdu_srb_rlc(void *deliver_pdu_data, ue_id_t ue_id, int srb_id,
+   enqueue_rlc_data_req(&ctxt, 1, srb_id, sdu_id, 0, size, memblock);
+ }
+ 
++/* e2e-ts patch (oai-cu-srb1-reorder-limit.patch): E2E_SRB1_REORDER_MS=<1 to 3000>: the CU waits at most this time for a
++ * missing number on SRB1 (t-Reordering of the receiver, check_t_reordering()). Default: not set, no limit, as before.
++ * At an F1 handover SRB1 keeps its PDCP numbers (only SRB2 is re-established, nr_rrc_f1_ho_acknowledge()). A message that the
++ * UE sends just before the handover can get lost: the CU drops it, because it comes from the old DU
++ * (f1ap_cu_rrc_message_transfer.c), or it never leaves the UE. Without a limit the CU then keeps all later messages of
++ * SRB1, also the RRCReconfigurationComplete of the handover. */
++static int srb1_reorder_limit_ms(void)
++{
++  const char *v = getenv("E2E_SRB1_REORDER_MS");
++  const int ms = v != NULL ? atoi(v) : 0;
++  return ms >= 1 && ms <= 3000 ? ms : -1;
++}
++
+ void add_srb(int is_gnb,
+              ue_id_t UEid,
+              struct NR_SRB_ToAddMod *s,
+@@ -534,6 +547,11 @@ void add_srb(int is_gnb,
+   int t_Reordering = -1; // infinity as per default SRB configuration in 9.2.1 of 38.331
+   if (s->pdcp_Config != NULL && s->pdcp_Config->t_Reordering != NULL)
+     t_Reordering = decode_t_reordering(*s->pdcp_Config->t_Reordering);
++  /* e2e-ts patch (oai-cu-srb1-reorder-limit.patch) */
++  if (is_gnb && srb_id == 1 && t_Reordering == -1 && srb1_reorder_limit_ms() > 0) {
++    t_Reordering = srb1_reorder_limit_ms();
++    LOG_A(PDCP, "[e2e-ts srb1-limit] UE %ld: SRB1 waits at most %d ms for a missing number\n", UEid, t_Reordering);
++  }
+ 
+   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
+   ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);

@@ -1,0 +1,13 @@
+# Check of PSA-B before a PSA change (E2E_TARGET_CHECK, 14 Dec): both PSAs get slow. The radio stays good. Not one of the tests 1 to 10.
+# First valid runs: 14 Dec, one in mode joint and one in joint-new. Pilot p3-echo.sh with N9_PSA=b: the echo of PSA-B sees the delay.
+# 30 s: both PSAs 10 ms slower (N9). 60 s: PSA-B good again. 90 s: PSA-A good again.
+# Expected, joint-new: no PSA change from 30 to 60 s, UE2 to PSA-B about 62 s, back to PSA-A about 101 s. No handover. UE1 stays.
+# joint: UE2 to PSA-B about 33 s. This move does not help: UE2 is late there until 60 s.
+# Wrong in joint-new: a PSA change before 60 s, or none after it.
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 n9 10
+30 n9 b 10
+60 n9 b 0
+90 n9 0
+125 end

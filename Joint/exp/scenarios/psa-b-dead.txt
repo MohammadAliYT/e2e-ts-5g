@@ -1,0 +1,13 @@
+# Check of PSA-B before a PSA change (E2E_TARGET_CHECK, 14 Dec): PSA-B is dead. The radio stays good. Not one of the tests 1 to 10.
+# 25 s: N9 of PSA-B cut (no user packets, no echo). 40 s: N9 of PSA-A 10 ms slower (UE2 is late there). 85 s: PSA-B good again.
+# 115 s: PSA-A good again.
+# Expected, joint-new: no PSA change until 85 s, UE2 to PSA-B about 87 s, back to PSA-A about 127 s. joint: UE2 to PSA-B about 43 s,
+# no packets there for about 4 s, back to PSA-A, and the same again about 77 s. No handover, UE1 stays.
+# Wrong in joint-new: a PSA change before 85 s, or none after it.
+init loss ue1 du2 10
+init loss ue2 du1 5
+25 n9 b cut
+40 n9 10
+85 n9 b 0
+115 n9 0
+145 end

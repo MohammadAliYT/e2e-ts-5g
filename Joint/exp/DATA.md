@@ -20,7 +20,7 @@ Abbreviations: BLER = block error rate, BSR = buffer status report, CU = central
 | `t_plan` | s | time in the timeline |
 | `t_real` | epoch s | time at which the runner started the event |
 | `side` | | `ran` or `core` |
-| `type`, `target`, `value` | | `loss` (path loss, dB), `noise` (dBFS), `n9` (ms), `rate` (Mbit/s or off), `fault` (on, off), `cam-load` (Mbit/s or off) |
+| `type`, `target`, `value` | | `loss` (path loss, dB), `noise` (dBFS), `n9` (N9 delay of PSA `a` or `b`, ms; `cut` = no user packets and no echo on this N9 link), `rate` (Mbit/s or off), `fault` (on, off), `cam-load` (Mbit/s or off) |
 | `result` | | `ok` or `FAILED`. A failed event makes the run invalid |
 
 `labels.csv`, one row for each value of each event type: `side`, `type`, `target`, `value`, `normal` (yes = the value at the start of the run), `t_start`, `t_end` (epoch s), `s_start`, `s_end` (s since the timeline start). Made after the run from `events.csv`.
@@ -72,13 +72,13 @@ Abbreviations: BLER = block error rate, BSR = buffer status report, CU = central
 
 `moves.csv`, one row per handover or PSA change: `t`, `s` (s since the start), `ue`, `kind` (`cell` = handover, `exit` = PSA change), `target`, `rule`, `result` (`confirmed`, `not confirmed`, `refused`), `confirm_s`, `last_event` and `s_after_event` (time since the last event of any type, not always its cause).
 
-`kpi.txt` and `results/joint/summary.csv`: definitions and limits in the header of `Joint/exp/joint_eval.py`. `ue1_link_lost` and `ue2_link_lost` count the lost radio links (RRC re-establishments; 1 also if the UE started none, but the DU removed it and `end_ueN=none`). `ue1_end` and `ue2_end` give the DU at the end, `none` = no link. `session_kept` = same IP address and no new session at the core. `why` = the failed checks. It can also have `J6 NOTE CU fault` in a valid run: the CU never completed a handover of this UE, and after that it got no measurement report from it.
+`kpi.txt` and `results/joint/summary.csv`: definitions and limits in the header of `Joint/exp/joint_eval.py`. `ue1_link_lost` and `ue2_link_lost` count the lost radio links (RRC re-establishments; 1 also if the UE started none, but the DU removed it and `end_ueN=none`). `ue1_end` and `ue2_end` give the DU at the end, `none` = no link. `session_kept` = same IP address and no new session at the core. `why` = the failed checks. It can also have `J6 NOTE CU fault` in a valid run: the CU never completed a handover of this UE, and after that it got no measurement report from it. `J7 NOTE command lost`, also in a valid run: the CU sent a handover command, but the UE never processed it, so the UE lost its link.
 
 ## 6. Settings and health of the run
 
 | File | Content |
 |---|---|
-| `settings.txt` | timeline, mode, git revision, load, start values, `t0`, `tend` |
+| `settings.txt` | timeline, mode, git revision, load, start values, CU program (`CU_BIN`, `CU_SHA256`) and its limit for SRB1 (`SRB1_LIMIT_MS`, 0 = none), `t0`, `tend`. Runs without these three lines used the CU of the lab |
 | `controller-settings.txt` | all values that both controllers really used |
 | `valid.txt` | one line per check. `FAIL` or `INVALID` in a line = the run does not count |
 | `rt.txt` | rt each 10 s |

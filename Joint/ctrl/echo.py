@@ -61,6 +61,11 @@ class EchoHistory:
         return [ms for t, ms in list(self.hist[x])[-n:] if now - t <= max_age_s]
 
 
+def text(v):
+    """Echo times for a reason: "10.08/lost"."""
+    return "/".join("lost" if x is None else f"{x:.2f}" for x in v)
+
+
 def state(m, cfg):
     """For C1 (decided by Ali on 13 Dec 2026). m: metrics of the PSA. Returns (state, text):
     "high"    the last echo_n echoes are all more than echo_ms above the reference (a lost echo counts as high)
@@ -69,7 +74,7 @@ def state(m, cfg):
     v, ref = m.get("echo") or [], m.get("echo_ref")
     if ref is None or len(v) < cfg["echo_n"]:
         return "unknown", "echo of PSA-A unknown"
-    txt = f"echo of PSA-A {'/'.join('lost' if x is None else f'{x:.2f}' for x in v)} ms (ref {ref:.2f} + {cfg['echo_ms']:g} ms)"
+    txt = f"echo of PSA-A {text(v)} ms (ref {ref:.2f} + {cfg['echo_ms']:g} ms)"
     return ("high" if all(x is None or x > ref + cfg["echo_ms"] for x in v) else "low"), txt
 
 

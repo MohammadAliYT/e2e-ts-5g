@@ -1,0 +1,69 @@
+diff --git a/openair2/F1AP/f1ap_cu_rrc_message_transfer.c b/openair2/F1AP/f1ap_cu_rrc_message_transfer.c
+index c28daa4..7b08d59 100644
+--- a/openair2/F1AP/f1ap_cu_rrc_message_transfer.c
++++ b/openair2/F1AP/f1ap_cu_rrc_message_transfer.c
+@@ -13,6 +13,10 @@
+ 
+ #include "f1ap_rrc_message_transfer.h"
+ 
++/* e2e-ts patch (oai-cu-srb1-sn-log.patch): in nr_pdcp_oai_api.c. Declared here, not in the header: a changed header
++ * would compile many more files. */
++bool nr_pdcp_srb_sn_log(void);
++
+ /*
+     Initial UL RRC Message Transfer
+ */
+@@ -96,6 +100,13 @@ int CU_handle_UL_RRC_MESSAGE_TRANSFER(instance_t instance, sctp_assoc_t assoc_id
+   f1_ue_data_t ue_data = cu_get_f1_ue_data(msg.gNB_CU_ue_id);
+   if (ue_data.secondary_ue != msg.gNB_DU_ue_id) {
+     LOG_E(F1AP, "unexpected DU UE ID %u received, expected it to be %u\n", ue_data.secondary_ue, msg.gNB_DU_ue_id);
++    /* e2e-ts patch (oai-cu-srb1-sn-log.patch): PDCP number of the dropped message. SRBs use 12 bits (add_srb() in
++     * nr_pdcp_oai_api.c: SHORT_SN_SIZE), and the PDCP header is not ciphered. */
++    if (nr_pdcp_srb_sn_log() && msg.srb_id == 1 && msg.rrc_container_length >= 2)
++      LOG_A(F1AP,
++            "[e2e-ts srb1-sn] UE %u dropped number %d\n",
++            msg.gNB_CU_ue_id,
++            ((msg.rrc_container[0] & 0xf) << 8) | msg.rrc_container[1]);
+     free_ul_rrc_message_transfer(&msg);
+     return -1;
+   }
+diff --git a/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c b/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c
+index 4c946e4..7720cc6 100644
+--- a/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c
++++ b/openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.c
+@@ -225,6 +225,15 @@ typedef struct {
+ 
+ static pdcp_data_ind_queue pq;
+ 
++/* e2e-ts patch (oai-cu-srb1-sn-log.patch): E2E_SRB_SN_LOG=1 logs the PDCP numbers of the UL messages on SRB1 at the CU.
++ * Default off. */
++bool nr_pdcp_srb_sn_log(void);
++bool nr_pdcp_srb_sn_log(void)
++{
++  const char *v = getenv("E2E_SRB_SN_LOG");
++  return v != NULL && strcmp(v, "1") == 0;
++}
++
+ static void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+                              const srb_flag_t srb_flagP,
+                              const rb_id_t rb_id,
+@@ -252,7 +261,19 @@ static void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+   rb = nr_pdcp_get_rb(ue, rb_id, srb_flagP);
+ 
+   if (rb != NULL) {
++    /* e2e-ts patch (oai-cu-srb1-sn-log.patch): number received, number expected, and the state after it. "waiting" > 0:
++     * the entity keeps messages because an earlier number is missing (nr_pdcp_entity_recv_pdu()). */
++    const bool sn_log = srb_flagP && rb_id == 1 && rb->is_gnb && nr_pdcp_srb_sn_log();
++    const uint32_t expected = rb->rx_deliv;
+     rb->recv_pdu(rb, (char *)sdu_buffer, sdu_buffer_size);
++    if (sn_log)
++      LOG_A(PDCP,
++            "[e2e-ts srb1-sn] UE %ld received number %u, expected %u, next to deliver %u, waiting %u\n",
++            UEid,
++            rb->stats.rxpdu_sn,
++            expected,
++            rb->rx_deliv,
++            rb->rx_next - rb->rx_deliv);
+   } else {
+     LOG_E(PDCP, "pdcp_data_ind: no RB found (rb_id %ld, srb_flag %d)\n", rb_id, srb_flagP);
+   }

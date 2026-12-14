@@ -4,6 +4,7 @@ import os
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -12,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gtpu_echo  # noqa: E402
 import p1_eval    # noqa: E402
 import p3_eval    # noqa: E402
+import p5_late    # noqa: E402
+import p6_start   # noqa: E402
 
 PORT = 32152
 
@@ -54,12 +57,12 @@ class Echo(unittest.TestCase):
 
 
 class P3(unittest.TestCase):
-    def result(self, n9_a, n9_b=0.1, lost=0.0):
+    def result(self, n9_a, n9_b=0.1, lost=0.0, psa="a"):
         med = {(p, x): 0.1 for p in p3_eval.PHASES for x in "ab"}
         med["n9", "a"], med["n9", "b"] = n9_a, n9_b
         miss = {k: 0.0 for k in med}
         miss["load", "a"] = lost
-        return [name for name, ok, _ in p3_eval.check(med, miss, 10) if not ok]
+        return [name for name, ok, _ in p3_eval.check(med, miss, 10, psa) if not ok]
 
     def test_check(self):
         self.assertEqual(self.result(10.1), [])
@@ -68,6 +71,10 @@ class P3(unittest.TestCase):
         self.assertEqual(self.result(10.1, n9_b=10.1), ["P3c"])
         self.assertEqual(self.result(10.1, lost=5.0), ["P3a"])
 
+    def test_check_psa_b(self):
+        self.assertEqual(self.result(0.1, n9_b=10.1, psa="b"), [])
+        self.assertEqual(self.result(10.1, n9_b=0.1, psa="b"), ["P3b", "P3c"])     # the delay is on the wrong PSA
+
 
 class P1(unittest.TestCase):
     def test_moves(self):
@@ -75,6 +82,109 @@ class P1(unittest.TestCase):
                {"t_unix": "131", "cu_ue_id": "2", "target_du": "", "cause": "none", "sent": "0"}]
         core = [{"t": "128.5", "flow": "rob", "rule": "C1", "target": "b"}, {"t": "129.5", "flow": "cam", "rule": "", "target": ""}]
         self.assertEqual([t for t, _ in p1_eval.moves(ran, core, 100)], [28.5, 30.0])
+
+
+class LateReport(unittest.TestCase):
+    """P5: the lines are those of oai-cu-srb1-sn-log.patch and of the CU (cu.out of the joint runs)."""
+    HO = "[NR_RRC] HO acknowledged: Send reconfiguration for UE 2/RNTI cd14..."
+    DONE = "[NR_RRC] [UL] (cellID bc614e, UE ID 2 RNTI bb2f) Received RRCReconfigurationComplete"
+
+    @staticmethod
+    def got(n, expected, nxt, waiting, ue=2):
+        return f"[PDCP]   [e2e-ts srb1-sn] UE {ue} received number {n}, expected {expected}, next to deliver {nxt}, waiting {waiting}"
+
+    def case(self, *lines):
+        return p5_late.evaluate("\n".join(lines))
+
+    def test_confirmed(self):
+        ok, txt = self.case(self.got(6, 6, 7, 0), self.HO, "[F1AP]   [e2e-ts srb1-sn] UE 2 dropped number 7",
+                            self.got(3, 3, 4, 0, ue=1), self.got(8, 7, 7, 2), self.got(9, 7, 7, 3))
+        self.assertTrue(ok, txt)
+        self.assertIn("2 messages (8 to 9), 2 of them kept", txt)
+
+    def test_second_handover_and_two_drops(self):
+        ok, txt = self.case(self.HO, self.DONE, self.HO, "[e2e-ts srb1-sn] UE 2 dropped number 7",
+                            "[e2e-ts srb1-sn] UE 2 dropped number 8", self.got(9, 7, 7, 3))
+        self.assertTrue(ok, txt)
+        self.assertTrue(txt.startswith("handover 2: the CU dropped number 7, 8"), txt)
+
+    def test_not_confirmed(self):
+        drop = "[e2e-ts srb1-sn] UE 2 dropped number 7"
+        for lines, want in (((self.HO, self.DONE), "no late message of UE2 in 1 handovers"),
+                            ((self.HO, drop), "lost before the CU"),
+                            ((self.HO, drop, self.got(7, 7, 8, 0)), "after PDCP"),
+                            ((self.HO, drop, self.got(7, 7, 8, 0), self.DONE), "no fault in this handover")):
+            ok, txt = self.case(*lines)
+            self.assertFalse(ok, txt)
+            self.assertIn(want, txt)
+
+    def test_number_after_4095(self):
+        ok, txt = self.case(self.HO, "[e2e-ts srb1-sn] UE 2 dropped number 1", self.got(2, 4097, 4097, 2))
+        self.assertTrue(ok, txt)
+
+    def fixed(self, *lines, want=1):
+        return p5_late.evaluate_fix("\n".join(lines), want)
+
+    def test_fix(self):
+        drop = "[F1AP]   [e2e-ts srb1-sn] UE 2 dropped number 7"
+        dropped = (self.HO, drop, self.got(8, 7, 7, 2), self.DONE, self.got(9, 9, 10, 0))
+        before = (self.HO, self.got(12, 10, 10, 3), self.DONE, self.got(13, 13, 14, 0))
+        normal = (self.HO, self.got(14, 14, 15, 0), self.DONE)
+        ok, txt = self.fixed(*dropped, *before, *normal, want=2)
+        self.assertTrue(ok, txt)
+        self.assertTrue(txt.startswith("3 handovers of UE2, 2 with a lost message (1 dropped by the CU, 1 lost before the CU), 3 complete"), txt)
+        for lines, want, part in (
+                ((*dropped, *normal), 2, "no decision: want 2"),
+                ((*dropped, self.HO, self.got(12, 10, 10, 3)), 1, "handover 2: not complete, 3 messages wait"),
+                ((*normal, self.HO, self.got(17, 15, 15, 3), self.DONE), 1, "handover 2: complete, 3 messages wait")):
+            ok, txt = self.fixed(*lines, want=want)
+            self.assertFalse(ok, txt)
+            self.assertIn(part, txt)
+
+    def test_target_second(self):
+        self.assertEqual(p5_late.target_second(1000.965), 1002)      # 1.030 s later: 1001.995
+        self.assertEqual(p5_late.target_second(1000.940), 1002)      # 1.056 s later: 1001.996
+        self.assertIsNone(p5_late.target_second(1000.500))
+
+
+class P6(unittest.TestCase):
+    ON = "1000000000.000000 [NR_PHY] \x1b[0m[e2e-ts diag] neighbour diag lines on (E2E_NEIGH_DIAG=1)"
+
+    def log(self, folder, ue, add, *pos):
+        miss = [f"{1000000000.05 + i * 0.05:.6f} [NR_PHY] neighbour PCI 1 not detected ({5 * i + 1} so far): check pos -1 | serving pos -1 "
+                f"rho 0.0 ratio 0.00, search pos {p} rho 0.0 ratio 0.00" for i, p in enumerate(pos)]
+        done = [] if add is None else [f"{1000000000 + add:.6f} [NR_PHY] neighbour PCI 1 ADDED: serving check pos 3420 ratio 19.22"]
+        with open(os.path.join(folder, f"ue{ue}.log"), "w") as f:
+            f.write("\n".join([self.ON, *miss, *done]) + "\n")
+
+    def test_start(self):
+        with tempfile.TemporaryDirectory() as base:
+            d = os.path.join(base, "01-new")
+            os.mkdir(d)
+            self.log(d, 1, 0.32, -1, 55, -1, -1, -1, -1, 77)     # 0.05 to 0.30 s count, the check after ADDED not
+            self.log(d, 2, None, *[-1] * 5, *[9] * 20)           # only the first 0.6 s
+            self.assertEqual(p6_start.start(d)["state"], "invalid")      # no file "observed": the lab did not start
+            open(os.path.join(d, "observed"), "w").close()
+            r = p6_start.start(d)
+            self.assertEqual((r["cu"], r["state"], r["add2"], r["checks"], r["false"]), ("new", "failed", None, 6 + 11, 1 + 6))
+            self.assertAlmostEqual(r["add1"], 0.32, places=4)
+
+    @staticmethod
+    def rows(cu, n, failed, false, invalid=0):
+        return [dict(cu=cu, state="invalid" if i < invalid else "failed" if i < invalid + failed else "ok", add1=0.5, add2=0.7, checks=22,
+                     false=false[i % len(false)]) for i in range(n)]
+
+    def test_decision(self):
+        same = [1, 0, 2, 0]
+        for new, old, want in (
+                (self.rows("new", 20, 1, same), self.rows("old", 20, 1, same), "P6 ok"),
+                (self.rows("new", 20, 5, same), self.rows("old", 20, 0, same), "worse: failed starts"),
+                (self.rows("new", 20, 3, same), self.rows("old", 20, 1, same), "P6 ok"),
+                (self.rows("new", 20, 0, [3, 2, 4]), self.rows("old", 20, 0, same), "worse: false hits"),
+                (self.rows("new", 20, 0, same, invalid=6), self.rows("old", 20, 0, same), "too few starts")):
+            self.assertIn(want, p6_start.evaluate(new + old, 20)[-1])
+        self.assertAlmostEqual(p6_start.fisher(5, 20, 0, 20), 0.0236, places=3)
+        self.assertAlmostEqual(p6_start.fisher(3, 11, 7, 210), 0.0092, places=3)     # the runs until 14 Dec
 
 
 if __name__ == "__main__":

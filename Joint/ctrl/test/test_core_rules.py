@@ -15,7 +15,7 @@ from joint_rules import core_rules                                           # n
 from test_decide import CFG, T, cam_metrics, rob_metrics, snap, stab         # noqa: E402
 
 CORE_RULES = dict(decide.RULES)
-JCFG = dict(CFG, echo_rule="on", echo_ms=2, echo_n=2, fast_psa="off", echo_return="off", c1_windows_no_echo=3, radio_c3="off")
+JCFG = dict(CFG, echo_rule="on", echo_ms=2, echo_n=2, fast_psa="off", echo_return="off", c1_windows_no_echo=3, radio_c3="off", target_check="off")
 
 
 def run(s, mem, cfg):
@@ -134,6 +134,47 @@ class RadioC3(unittest.TestCase):
             self.assertEqual(self.play(x, lambda k: "")["action"], want)
             self.assertEqual(self.play(x, lambda k: "bad", on="off")["action"], want)
             self.assertEqual(self.play(x, lambda k: "bad" if k < 4 else "", n=5)["action"], want)
+
+
+class TargetCheck(unittest.TestCase):
+    """E2E_TARGET_CHECK: no move to a PSA-B that is lost, and C1 only to a faster one."""
+    def play(self, a, b, on="on", n=3, back=None, **kw):
+        cfg, mem = dict(JCFG, target_check=on), {"rob": decide.RuleMem(), "cam": decide.CamMem()}
+        for k in range(n):
+            s = snap(T + k, **(kw or dict(rob_m=rob_metrics(slow=True))))
+            s.points["a"].metrics.update(echo=a, echo_ref=0.07)
+            s.points["b"].metrics.update(echo=b if back is None or k < n - 1 else back, echo_ref=0.07)
+            d = run(s, mem, cfg)
+        return d
+
+    def test_c1(self):
+        good, slow, lost = [0.08, 0.07], [10.1, 10.0], [None, None]
+        for a, b, want in ((slow, good, "MOVE"), (slow, slow, "STAY"), ([5.1, 5.0], [20.1, 20.0], "STAY"), ([20.1, 20.0], [5.1, 5.0], "MOVE"),
+                           (slow, lost, "STAY"), (slow, [0.08, None], "STAY"), (slow, [None, 0.08], "STAY"), (lost, good, "MOVE"),
+                           (lost, lost, "STAY"), (lost, slow, "MOVE"), (slow, [], "MOVE"), (slow, [None], "MOVE"), ([], slow, "MOVE"),
+                           ([], lost, "STAY")):
+            d = self.play(a, b)[0]
+            self.assertEqual((d["action"], d["rule"]), (want, "C1"), (a, b))
+            self.assertEqual(self.play(a, b, on="off")[0]["action"], "MOVE")
+        self.assertIn("PSA-B is not 2 ms faster (echo of PSA-B 10.10/10.00 ms, of PSA-A 10.10/10.00 ms)", self.play(slow, slow)[0]["reason"])
+
+    def test_moves_at_once_when_psa_b_is_good_again(self):
+        self.assertEqual(self.play([10.1, 10.0], [None, None], n=6, back=[0.08, 0.07])[0]["action"], "MOVE")
+
+    def test_c3_only_if_lost(self):
+        m = dict(rob_m=dict(rob_metrics(), n=0))
+        self.assertEqual(self.play([0.1, 0.1], [None, None], n=2, **m)[0]["action"], "STAY")
+        self.assertEqual(self.play([0.1, 0.1], [10.1, 10.0], n=2, **m)[0]["action"], "MOVE")
+
+    def test_c2_only_if_lost_and_the_full_mark_stays(self):
+        full = dict(cam_m=cam_metrics(share_a=50.0))
+        d = self.play([0.1, 0.1], [None, None], **full)[1]
+        self.assertEqual((d["action"], d["rule"], d["full"]), ("STAY", "C2", "a"))
+        self.assertEqual(self.play([0.1, 0.1], [10.1, 10.0], **full)[1]["action"], "MOVE")
+
+    def test_way_back_is_not_checked(self):
+        d = self.play([None, None], [0.1, 0.1], n=2, rob_serving="b", rob_m=dict(rob_metrics(), n=0), rob_stab=stab(cause="C1", last_move_t=T - 60))[0]
+        self.assertEqual((d["action"], d["target"]), ("RETURN", "a"))
 
 
 class CoreNotChanged(unittest.TestCase):

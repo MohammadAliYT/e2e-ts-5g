@@ -12,16 +12,20 @@
 #             (E2E_POLICY=rules, else stay). joint: the joint controller decides the handovers and the PSA changes
 #             (Joint/ctrl/joint_ctrl.py); the xApp only carries out its handover commands. joint-new: the same with the
 #             new rules of 13 Dec (E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN, and from 20:00 on E2E_NOISE_BLOCK and
-#             E2E_RADIO_C3, from 21:00 on E2E_SHARE_DU; Joint/ctrl/jconfig.py).
+#             E2E_RADIO_C3, from 21:00 on E2E_SHARE_DU; from 14 Dec 15:00 on E2E_TARGET_CHECK; Joint/ctrl/jconfig.py).
 #   RUNS      valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY more runs (default 2).
 #   CAM_RATE_MBIT   upload of UE1 (default 1; until 13 Dec 17:30 it was 4. With 4 the UL of UE2 is already weak before the first event)
 #   RATE_B_MBIT     rate limit of PSA-B during the whole run, or off (default 6, as the two-flow runs of phase 5)
 #   RAN_ENV, CORE_ENV   settings of one controller, for example CORE_ENV="E2E_C1_WINDOWS=2". Not with a plain
 #             E2E_... variable: E2E_HOLD_S and E2E_FAIL_BLOCK_S have the same name in both controllers. Modes joint
 #             and joint-new: only CORE_ENV (the xApp has no rules there; all values: Joint/ctrl/jconfig.py).
+#   SRB1_LIMIT_MS   0 (default) = the CU of the lab. 100 = the CU waits at most 100 ms for a missing message on SRB1
+#             (Controller/patches/oai-cu-srb1-reorder-limit.patch, pilot P5 of 14 Dec); it then uses build/cu-variant/srb1limit
+#             (tools/build-cu-variant.sh). A run is INVALID if the limit did not reach the CU.
+#   CU_BIN    another nr-softmodem for the CU only. settings.txt has the CU and the limit of each run.
 # A3_MARGIN=60: with the default of 8 dB the CU hands over by itself (rrc_gNB_a3_report_only.c, emergency_reason).
 #   Pilot P4 (13 Dec): no handover by the CU with 60 dB.
-# Checks: V1 to V6, V9, V11 to V15 of the core runner (Core/exp/lib/valid.sh) and J1 to J6 (Joint/exp/joint_eval.py; J6 only marks a run).
+# Checks: V1 to V6, V9, V11 to V15 of the core runner (Core/exp/lib/valid.sh) and J1 to J7 (Joint/exp/joint_eval.py; J6 and J7 only mark a run).
 #   Not used: V10 (no handover allowed; replaced by J2), V7 (same session) and V8 (both traffic results): a UE that
 #   loses its link is a result of the mode. The answer of V7 is the summary column session_kept; J5 replaces V8.
 # Files of a run and their columns: Joint/exp/DATA.md.
@@ -39,6 +43,10 @@ CAM_RATE_MBIT=${CAM_RATE_MBIT:-1}
 RATE_B_MBIT=${RATE_B_MBIT:-6}
 RAN_ENV=${RAN_ENV:-}
 CORE_ENV=${CORE_ENV:-}
+SRB1_LIMIT_MS=${SRB1_LIMIT_MS:-0}
+CU_BIN=${CU_BIN:-}
+[[ -z $CU_BIN && $SRB1_LIMIT_MS != 0 ]] && CU_BIN=$root/build/cu-variant/srb1limit/nr-softmodem-srb1limit
+cu_bin=${CU_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-softmodem}   # what RAN/run-node.sh starts
 
 # --- checks before the first run ---
 [[ $EUID -eq 0 ]] || { echo "run with sudo (usage: header of the script)"; exit 1; }
@@ -50,6 +58,9 @@ done
 [[ $RUNS =~ ^[1-9][0-9]*$ && $MAX_RETRY =~ ^[0-9]+$ ]] || { echo "RUNS, MAX_RETRY: whole numbers"; exit 1; }
 [[ $CAM_RATE_MBIT =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "CAM_RATE_MBIT: Mbit/s"; exit 1; }
 [[ $RATE_B_MBIT == off || $RATE_B_MBIT =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "RATE_B_MBIT: Mbit/s or off"; exit 1; }
+[[ $SRB1_LIMIT_MS =~ ^(0|[1-9][0-9]{0,3})$ ]] && ((SRB1_LIMIT_MS <= 3000)) || { echo "SRB1_LIMIT_MS: 0 to 3000"; exit 1; }
+[[ -x $cu_bin ]] || { echo "CU not found: $cu_bin (build: tools/build-cu-variant.sh)"; exit 1; }
+[[ $SRB1_LIMIT_MS == 0 ]] || grep -q 'e2e-ts srb1-limit' "$cu_bin" || { echo "this CU has no limit for SRB1: $cu_bin"; exit 1; }
 v=$(compgen -e | grep '^E2E_' | paste -sd ' ')
 [[ -z $v ]] || { echo "use RAN_ENV or CORE_ENV, not: $v"; exit 1; }
 for v in $RAN_ENV $CORE_ENV; do
@@ -87,7 +98,7 @@ event() { # <plan s> <real epoch> <side> <step> <ok|FAILED>
   local w; read -ra w <<<"$4"
   case ${w[0]} in
     loss) echo "$1,$2,$3,loss,${w[1]}-${w[2]},${w[3]},$5" ;;
-    n9) echo "$1,$2,$3,n9,a,${w[1]},$5" ;;
+    n9) ((${#w[@]} == 3)) || w=(n9 a "${w[1]}"); echo "$1,$2,$3,n9,${w[1]},${w[2]},$5" ;;
     cam-load) echo "$1,$2,$3,cam-load,ue1,${w[1]},$5" ;;
     *) echo "$1,$2,$3,${w[0]},${w[1]},${w[2]},$5" ;;
   esac >>"$run/events.csv"
@@ -116,7 +127,7 @@ core_step() { # <step> <plan s>
   local w; read -ra w <<<"$1"
   echo "== $2 s $1" >>"$run/steps.txt"
   case ${w[0]} in
-    n9) n9_step "${w[1]}" ;;
+    n9) if ((${#w[@]} == 3)); then n9_step "${w[2]}" "${w[1]}"; else n9_step "${w[1]}"; fi ;;
     rate) rate_show; if [[ ${w[2]} == off ]]; then rate_del "${w[1]}"; else rate_set "${w[1]}" "${w[2]}"; fi ;;
     fault) if [[ ${w[2]} == on ]]; then fault_set "${w[1]}"; else fault_show; fault_del "${w[1]}"; fi ;;
     cam-load) cam_load "${w[1]}" "$(awk -v e="$END" -v t="$2" 'BEGIN { printf "%d", e - t }')" ;;
@@ -146,13 +157,20 @@ run_one() { # <mode> <run number>; $run is set
     echo "git=$(sudo -u "$user" git -C "$root" rev-parse --short HEAD)$(sudo -u "$user" git -C "$root" diff --quiet HEAD || echo ' + uncommitted changes')"
     echo "CAM_RATE_MBIT=$CAM_RATE_MBIT"; echo "RATE_B_MBIT=$RATE_B_MBIT"; echo "PROBE_MS=$PROBE_MS"
     echo "A3_MARGIN=$A3_MARGIN"; echo "HUB_INIT=$hub_init"; echo "RAN_ENV=$RAN_ENV"; echo "CORE_ENV=$CORE_ENV"
+    echo "CU_BIN=${cu_bin#"$root"/}"; echo "CU_SHA256=$(sha256sum <"$cu_bin" | cut -c1-16)"; echo "SRB1_LIMIT_MS=$SRB1_LIMIT_MS"
   } >"$run/settings.txt"
   [[ $mode == ran || $mode == both ]] && decide=(E2E_DECIDE=1)
   [[ $mode == core || $mode == both ]] && policy=rules
   [[ $mode == joint* ]] && prog=$root/Joint/ctrl/joint_ctrl.py
-  [[ $mode == joint-new ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on)
+  [[ $mode == joint-new ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on)
 
-  pilot_lab b0 report "$hub_init"
+  CU_BIN=$CU_BIN E2E_SRB1_REORDER_MS=$SRB1_LIMIT_MS pilot_lab b0 report "$hub_init"
+  if [[ $SRB1_LIMIT_MS != 0 ]]; then   # one line per UE, when the CU sets up SRB1
+    for ((x = 0; x < 10; x++)); do
+      (($(grep -c "e2e-ts srb1-limit.* at most $SRB1_LIMIT_MS ms" "$root/results/lab/cu.out") >= 2)) && break; sleep 1
+    done
+    ((x < 10)) || stop_here "the limit for SRB1 did not reach the CU"
+  fi
   v3_oauth "$root/results/core/nrfcfg.effective.yaml" "$root/results/core/nef.log" >/dev/null
   v11_subscriber >/dev/null
   v12_n9 pre 0 >/dev/null

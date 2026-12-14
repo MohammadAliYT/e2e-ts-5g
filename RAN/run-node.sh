@@ -97,6 +97,16 @@ if [[ $node == cu && -n $a3_off ]]; then
   config="$work/$(basename "$config")"
 fi
 
-sudo ip netns exec "$RAN_NS" \
-  "$root/upstream/oai/cmake_targets/ran_build/build/nr-softmodem" \
+# CU_BIN (CU only): another nr-softmodem, made by tools/build-cu-variant.sh. Default: the binary of the lab.
+# E2E_SRB_SN_LOG=1 (CU only): log lines of oai-cu-srb1-sn-log.patch. E2E_SRB1_REORDER_MS=100 (CU only): the CU waits
+# at most 100 ms for a missing number on SRB1 (oai-cu-srb1-reorder-limit.patch); 0 = no limit. The binary of the lab does not read them.
+bin=$root/upstream/oai/cmake_targets/ran_build/build/nr-softmodem
+if [[ $node == cu && -n ${CU_BIN:-} ]]; then
+  [[ -x $CU_BIN ]] || { echo "CU_BIN not found: $CU_BIN" >&2; exit 1; }
+  bin=$CU_BIN; echo "CU binary: $CU_BIN"
+fi
+
+sudo ip netns exec "$RAN_NS" env E2E_SRB_SN_LOG="${E2E_SRB_SN_LOG:-0}" \
+  E2E_SRB1_REORDER_MS="${E2E_SRB1_REORDER_MS:-0}" \
+  "$bin" \
   -O "$config" "${args[@]}" 2>&1 | tee "$node.log"

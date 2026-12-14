@@ -1,0 +1,11 @@
+# Check of PSA-B before a PSA change (E2E_TARGET_CHECK, 14 Dec): PSA-B is the worse one. The radio stays good. Not one of the tests 1 to 10.
+# 25 s: N9 of PSA-B 20 ms slower. 40 s: N9 of PSA-A 10 ms slower (UE2 is late there). 70 s: PSA-B good again. 100 s: PSA-A good again.
+# Expected, joint-new: no PSA change until 70 s, UE2 to PSA-B about 72 s, back to PSA-A about 112 s. joint: UE2 to PSA-B about 44 s,
+# where it is later than on PSA-A. No handover, UE1 stays. Wrong in joint-new: a PSA change before 70 s, or none after it.
+init loss ue1 du2 10
+init loss ue2 du1 5
+25 n9 b 20
+40 n9 10
+70 n9 b 0
+100 n9 0
+130 end

@@ -202,8 +202,9 @@ v11_subscriber() {
 #     no flow uses PSA-A, for example mode edge: no packet check)
 #   v12_n9 gone: no netem on any end (after the exit trap)
 v12_n9() {
-  local phase=$1 d=${2:-0} e ns dev q txt="" ok=0
-  for e in $N9_ENDS; do
+  local phase=$1 d=${2:-0} e ns dev q txt="" ok=0 ends=$N9_ENDS
+  [[ $phase == gone || $d == 0 && $phase == pre ]] && ends+=" ${N9_ENDS_B##* }"   # no delay of PSA-B may stay (joint timelines)
+  for e in $ends; do
     IFS=: read -r ns dev _ <<<"$e"
     q=$(ip netns exec "$ns" tc -s qdisc show dev "$dev" 2>/dev/null)
     local line pk

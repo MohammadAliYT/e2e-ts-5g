@@ -7,8 +7,8 @@ It checks the LOGIC (which moves, in which order, how many). The network is a si
   UE2: 100 packets/s, UL 2 to 8 ms, DL 2 to 4 ms; UL + 4 to 10 ms if its UL SNR is below 13 dB; + N9 delay on PSA-A; + 60 ms in a full PSA
   radio: UL SNR 28 dB, or the value of the event; a UE1 upload in the same cell as a weak UE2 is not modelled
   handover: at the next full second of the xApp, 0.2 s without traffic; PSA change: 0.3 s after the answer of the NEF
---new-rules: the rules of E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN, E2E_NOISE_BLOCK, E2E_RADIO_C3 and E2E_SHARE_DU: each case with the rule
-on and off, then the 18 cases with all six on.
+--new-rules: the rules of E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN, E2E_NOISE_BLOCK, E2E_RADIO_C3, E2E_SHARE_DU and E2E_TARGET_CHECK: each case
+with the rule on and off, then the 18 cases with all seven on.
 --check-the-check: the same cases with one part of the controller switched off must fail (else the simulation sees nothing).
 Usage: python3 -I -B Joint/ctrl/test/sim_joint.py [-v] [case ...]     Exit code 0: each case as expected."""
 import csv
@@ -71,7 +71,7 @@ CASES = {
 
 EARLY, FAST, RETURN = {"E2E_EARLY_HO": "on"}, {"E2E_FAST_PSA": "on"}, {"E2E_ECHO_RETURN": "on"}
 NOISE, RC3 = {"E2E_NOISE_BLOCK": "on"}, {"E2E_RADIO_C3": "on"}
-SHARE = {"E2E_SHARE_DU": "on"}
+SHARE, TARGET = {"E2E_SHARE_DU": "on"}, {"E2E_TARGET_CHECK": "on"}
 OUT, BACK = "UE2 DU1 degradation", "UE2 DU2 coverage"
 # case -> (events, end s, switch, expected moves with the rule on, with the rule off (None: anything else than on), text). late: UE2 is late below this UL SNR
 NEW = {
@@ -106,7 +106,7 @@ NEW = {
                      (60, "rsrp11", -45), (60, "rsrp12", -41), (63, "rsrp11", -43), (63, "rsrp12", -41), (66, "rsrp11", -41), (66, "rsrp12", -41), (69, "rsrp11", -41), (69, "rsrp12", -43), (72, "rsrp11", -41), (72, "rsrp12", -45), (75, "rsrp11", -41), (75, "rsrp12", -47), (78, "rsrp11", -41), (78, "rsrp12", -51),
                      (100, "snr22", 16), (100, "i02", 23), (101, "snr22", 14), (101, "i02", 24.5), (102, "snr22", 12.5), (102, "i02", 26), (103, "snr22", 11.6), (103, "i02", 27), (104, "snr22", 10.7), (104, "i02", 28), (105, "snr22", 9.8), (105, "i02", 29), (106, "snr22", 8.9), (106, "i02", 30.5), (107, "snr22", 8), (107, "i02", 31.5), (108, "snr22", 7), (108, "i02", 32.5),
                      (106, "n9", 10), (135, "snr22", 28), (135, "i02", 7), (140, "n9", 0)],
-                    175, {**EARLY, **FAST, **RETURN, **NOISE, **RC3, **SHARE},
+                    175, {**EARLY, **FAST, **RETURN, **NOISE, **RC3, **SHARE, **TARGET},
                     ["UE1 DU2 coverage", "UE1 PSA-B C2", "UE1 DU1 coverage", "UE2 DU1 late", "UE2 PSA-B C1", "UE1 PSA-A C4",
                      "UE2 DU2 coverage", "UE2 PSA-A C4"], None, "radio and core problems of both UEs in one run"),
     "share-border": ([(30, "rsrp12", -41), (30, "rsrp11", -42), (33, "rsrp12", -42), (33, "rsrp11", -41), (36, "rsrp12", -41), (36, "rsrp11", -42), (39, "rsrp12", -42), (39, "rsrp11", -41), (42, "rsrp12", -41), (42, "rsrp11", -42), (45, "rsrp12", -42), (45, "rsrp11", -41), (48, "rsrp12", -41), (48, "rsrp11", -42), (51, "rsrp12", -42), (51, "rsrp11", -41), (54, "rsrp12", -41), (54, "rsrp11", -42), (57, "rsrp12", -42), (57, "rsrp11", -41), (60, "rsrp12", -41), (60, "rsrp11", -42), (63, "rsrp12", -42), (63, "rsrp11", -41), (66, "rsrp12", -41), (66, "rsrp11", -42), (69, "rsrp12", -42), (69, "rsrp11", -41), (72, "rsrp12", -41), (72, "rsrp11", -42), (75, "rsrp12", -42), (75, "rsrp11", -41), (78, "rsrp12", -41), (78, "rsrp11", -42), (81, "rsrp12", -42), (81, "rsrp11", -41), (84, "rsrp12", -41), (84, "rsrp11", -42), (87, "rsrp12", -42), (87, "rsrp11", -41), ], 100, SHARE, ["UE1 DU2 coverage"], [], "UE1 stays at the border, +-1 dB: one handover, not back and forth"),
@@ -121,6 +121,19 @@ NEW = {
                     "radio good, PSA-A broken: C3 as before"),
     "c3-psa-dead-radio-bad": ([(30, "snr22", 8), (30, "dead_a", 1)], 70, RC3, ["UE1 PSA-B C2", OUT, "UE2 PSA-B C3"], None,
                               "both at once: C3 of UE2 only after its handover"),
+    # n9b: N9 delay of PSA-B; gone_b 1: PSA-B does not answer, also not the echo
+    "target-both-slow": ([(30, "n9", 10), (30, "n9b", 10)], 90, TARGET, [], ["UE2 PSA-B C1"], "both PSAs slow: no PSA change"),
+    "target-b-slower": ([(25, "n9b", 20), (40, "n9", 5)], 90, TARGET, [], ["UE2 PSA-B C1"], "PSA-B is the worse one: no PSA change"),
+    "target-b-less-slow": ([(25, "n9b", 5), (40, "n9", 20)], 90, TARGET, ["UE2 PSA-B C1"], ["UE2 PSA-B C1"], "PSA-B slow, but better: PSA change"),
+    "target-b-good-again": ([(30, "n9", 10), (30, "n9b", 10), (60, "n9b", 0)], 90, TARGET, ["UE2 PSA-B C1"], ["UE2 PSA-B C1"], "PSA change only when PSA-B is good again, at 60 s"),
+    "target-b-gone": ([(25, "gone_b", 1), (40, "n9", 10)], 100, TARGET, [], None, "PSA-B dead, then PSA-A slow: no move back and forth"),
+    # the two lab timelines of 14 Dec: Joint/exp/scenarios/psa-b-worse.txt and psa-b-dead.txt
+    "lab-psa-b-worse": ([(25, "n9b", 20), (40, "n9", 10), (70, "n9b", 0), (100, "n9", 0)], 130, {**EARLY, **FAST, **RETURN, **NOISE, **RC3, **SHARE, **TARGET},
+                        ["UE2 PSA-B C1", "UE2 PSA-A C4"], ["UE2 PSA-B C1", "UE2 PSA-A C4"], "PSA-B worse until 70 s: PSA change only after it, then back"),
+    "lab-psa-b-dead": ([(25, "gone_b", 1), (40, "n9", 10), (85, "gone_b", 0), (115, "n9", 0)], 145, {**EARLY, **FAST, **RETURN, **NOISE, **RC3, **SHARE, **TARGET},
+                       ["UE2 PSA-B C1", "UE2 PSA-A C4"], None, "PSA-B dead until 85 s: PSA change only after it, then back"),
+    "target-b-gone-a-full": ([(25, "gone_b", 1), (40, "cap_a", 250)], 60, TARGET, [], None, "PSA-B dead, then PSA-A full: UE1 stays"),
+    "target-b-gone-a-dead": ([(25, "gone_b", 1), (40, "dead_a", 1)], 60, TARGET, [], None, "both dead: no move"),
 }
 
 
@@ -130,7 +143,7 @@ class Net:
         self.rng, self.ev = random.Random(seed), sorted((T0 + s, k, v) for s, k, v in events)
         self.p = {"snr11": 28, "snr12": 28, "snr21": 28, "snr22": 28, "rsrp11": -41, "rsrp12": -51, "rsrp21": -46, "rsrp22": -41,
                   "n9": 0, "cap_a": 1e9, "cap_b": 1e9, "cam": 417, "dead_a": 0, "ho_fail": 0, "pipe": 1, "echo": 1, "late": 13,
-                  "i01": 9, "i02": 7, "l1": 1, "link2": 1, "cochan": 0}
+                  "i01": 9, "i02": 7, "l1": 1, "link2": 1, "cochan": 0, "n9b": 0, "gone_b": 0}
         self.du, self.on, self.ho = {1: 1, 2: 2}, {1: 25, 2: 25}, {1: 0, 2: 0}
         self.gap = {1: 0.0, 2: 0.0}
         self.psa, self.next_psa, self.sid, self.subs = {"rob": "a", "cam": "a"}, [], 0, {}
@@ -164,10 +177,10 @@ class Net:
         return n > self.p[f"cap_{x}"]
 
     def packet(self, t, name, seq, x):
-        if not self.p["link2"] or t < self.gap[2] or (x == "a" and self.p["dead_a"]):
+        if not self.p["link2"] or t < self.gap[2] or self.p["dead_a" if x == "a" else "gone_b"]:
             return
         bad = self.snr(2) < self.p["late"]      # lab, 13 Dec: late already at 12 dB, the radio rule needs < 10 dB
-        n9 = self.p["n9"] if x == "a" else 0
+        n9 = self.p["n9" if x == "a" else "n9b"]
         q = 60 if self.full(x) else 0
         ul = self.rng.uniform(2, 8) + n9 + q + (self.rng.uniform(4, 10) if bad else 0)
         dl = self.rng.uniform(2, 4) + n9
@@ -204,7 +217,8 @@ class Net:
                 os.utime(p, (t, t))
         for x in "ab":
             if self.p["echo"]:
-                self.f["echo.csv"].write(f"{t:.6f},{x},{0.08 + (self.p['n9'] if x == 'a' else 0):.3f}\n")
+                ms = "" if x == "b" and self.p["gone_b"] else f"{0.08 + self.p['n9' if x == 'a' else 'n9b']:.3f}"
+                self.f["echo.csv"].write(f"{t:.6f},{x},{ms}\n")
 
     def step(self, t_to):
         while self.t + 0.01 <= t_to + 1e-9:
@@ -226,7 +240,7 @@ class Net:
                 x = self.psa["cam"]
                 n = self.p["cam"] / 100 if self.t >= self.gap[1] else 0
                 self.c[f"cam_psa_{x}"] += n
-                dead = x == "a" and self.p["dead_a"]
+                dead = self.p["dead_a" if x == "a" else "gone_b"]
                 self.c[f"cam_ul_{x}"] += 0 if dead else min(n, self.p[f"cap_{x}"] / 100)
             if int(self.t) != int(t0):
                 self.second(int(self.t))
@@ -330,12 +344,15 @@ def broken():
 
 
 def new_rules():
-    bad, all_on = 0, {**EARLY, **FAST, **RETURN, **NOISE, **RC3, **SHARE}
+    bad, all_on = 0, {**EARLY, **FAST, **RETURN, **NOISE, **RC3, **SHARE, **TARGET}
     for n, (events, end, env, on, off, text) in NEW.items():
         res = [(play(events, end, s, env), play(events, end, s)) for s in range(1, 6)]
         ok = [[m for _, m in a[0]] == on and ([m for _, m in b[0]] == off or (off is None and [m for _, m in b[0]] != on)) and not overlap(*a) for a, b in res]
         if env is FAST:
             ok = [x and a[0][0][0] <= b[0][0][0] - 0.99 for x, (a, b) in zip(ok, res)]
+        good = {"target-b-good-again": 60, "lab-psa-b-worse": 70}.get(n)      # s, PSA-B good again: same moves, but not before this time
+        if good:
+            ok = [x and a[0][0][0] > good > b[0][0][0] for x, (a, b) in zip(ok, res)]
         bad += not all(ok)
         show = [", ".join(f"{t:.1f} s {m}" for t, m in x[0]) or "no move" for x in res[-1]]
         print(f"{'ok  ' if all(ok) else 'FAIL'} {n}: {sum(ok)}/5 ({text}); on: {show[0]}; off: {show[1]}")
@@ -348,7 +365,7 @@ def new_rules():
             ok = [g[0] == want[0] and "UE2 PSA-B C1" in g and g.count(want[0]) <= 3 for g in norm]
         ok = [x and not overlap(*r) for x, r in zip(ok, res)]
         bad += not all(ok)
-        print(f"{'ok  ' if all(ok) else 'FAIL'} all six on, {n}: {sum(ok)}/5; last: "
+        print(f"{'ok  ' if all(ok) else 'FAIL'} all seven on, {n}: {sum(ok)}/5; last: "
               + (", ".join(f"{t:.1f} s {m}" for t, m in res[-1][0]) or "no move"))
     return int(bad > 0)
 

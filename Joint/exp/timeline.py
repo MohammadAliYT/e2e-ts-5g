@@ -11,7 +11,8 @@ Exit code 1 and the reason on stderr if the file has an error.
 Steps ("<time s> <step>"; "#" starts a comment):
   loss <ue1|ue2> <du1|du2> <dB>      path loss (hub control port, tools/rfsim-hub/rfsim-hub.cpp)
   noise <du1|du2|ue1|ue2> <dBFS>     noise at a receiver (lab start: -75, tools/lab-up.sh)
-  n9 <ms>                            N9 delay I-UPF <-> PSA-A (Core/exp/lib/n9delay.sh)
+  n9 [a|b] <ms>                      N9 delay I-UPF <-> PSA-A (default) or PSA-B (Core/exp/lib/n9delay.sh)
+  n9 <a|b> cut                       no user packets and no echo on N9 of this PSA; "n9 <a|b> <ms>" ends it
   rate <a|b> <Mbit/s|off>            rate limit of an exit (Core/exp/lib/rate.sh)
   fault <a|b> <on|off>               100 % loss of an exit (Core/exp/lib/fault.sh)
   cam-load <Mbit/s|off>              second upload of UE1
@@ -24,7 +25,7 @@ import sys
 CAL_S = 20
 NUM = r"\d+(?:\.\d+)?"
 HUB = (rf"loss ue[12] du[12] {NUM}", rf"noise (?:du|ue)[12] -{NUM}")
-CORE = (r"n9 \d+", rf"rate [ab] (?:{NUM}|off)", r"fault [ab] (?:on|off)", rf"cam-load (?:{NUM}|off)")
+CORE = (r"n9 (?:(?:[ab] )?\d+|[ab] cut)", rf"rate [ab] (?:{NUM}|off)", r"fault [ab] (?:on|off)", rf"cam-load (?:{NUM}|off)")
 INIT_DEFAULT = ["loss ue1 du2 10", "loss ue2 du1 10"]
 
 

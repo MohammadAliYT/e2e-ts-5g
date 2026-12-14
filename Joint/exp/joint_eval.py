@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Evaluation of one run of the joint runner (Joint/exp/joint-run.sh). Offline: reads only the run folder.
 
-  joint_eval.py checks  <run>                   prints the checks J1 to J5 ("Jn PASS|FAIL <detail>") and the mark J6
-                                                ("J6 PASS|NOTE <detail>"): a NOTE does not make the run invalid
+  joint_eval.py checks  <run>                   prints the checks J1 to J5 ("Jn PASS|FAIL <detail>") and the marks J6
+                                                and J7 ("Jn PASS|NOTE <detail>"): a NOTE does not make the run invalid
   joint_eval.py results <run> <summary.csv> <valid yes|no> <reason>
                                                 writes kpi.txt, moves.csv, labels.csv; adds one line to the summary
 
@@ -89,11 +89,15 @@ class Run:
     def lost(self, u):
         """Times at which the UE lost its link. Normal case: the UE starts an RRC re-establishment. Without one, but with
         no link at the end (end_ue<u>=none), only the network saw the loss: the DU removed the UE after its UL failure
-        timer (OAI nr_mac_check_ul_failure), and the UE log has no line. Then: the last second with UL data in ran.csv."""
+        timer (OAI nr_mac_check_ul_failure), and the UE log has no line. Then: the last second with UL data in ran.csv.
+        UL data also in the last 2 s of the run: the link was there, and end_ue<u>=none is a read error. The runner reads
+        nrMAC_stats.log once, and the DU writes this file anew each time (run psa-b-worse-joint-new-20261214-145950)."""
         t = self.ue_times(u, "Initiating RRC re-establishment")
         if not t and self.set.get(f"end_ue{u}") == "none":
             t = [num(r["t_unix"]) for r in self.ran if r["cu_ue_id"] == str(u) and (num(r["ul_mbps"]) or 0) > 0
                  and self.inside(num(r["t_unix"]))][-1:]
+            if t and t[0] >= self.tend - 2:
+                return []
         return t
 
 
@@ -157,6 +161,8 @@ def labels(run):
              ("fault", "b"): "off", ("rate", "a"): "off", ("rate", "b"): run.set.get("RATE_B_MBIT", "off"),
              ("cam-load", "ue1"): "off"}
     start.update({("loss", f"ue{u}-du{d}"): "0" for u in (1, 2) for d in (1, 2)})
+    if any((e["type"], e["target"]) == ("n9", "b") for e in run.events):     # only in timelines that use it
+        start["n9", "b"] = "0"
     for c in run.set.get("HUB_INIT", "").split(";"):
         w = c.split()
         if len(w) == 4:
@@ -261,8 +267,29 @@ def cu_faults(run):
     return out + [(int(u), n[u]) for u, dropped in wait.items() if dropped]   # not released before the end of the log
 
 
-def cu_note(run):
-    return ", ".join(f"UE{u} handover {k}" for u, k in cu_faults(run))
+def lost_commands(run):
+    """Handover commands that the CU sent but the UE never processed (pilot P5 of 14 Dec, handover 34: the UE stayed on the old
+    DU, which stops serving it 21 ms after the stop order of the CU, so the UE lost its link). Both logs have the RNTI that the
+    UE had before the handover: OAI rrc_gNB_mobility.c "HO acknowledged" and rrc_UE.c "Processing reconfigurationWithSync".
+    [(UE number, handover number of this UE)]"""
+    out, n, cu = [], {1: 0, 2: 0}, text(run.f("cu.out"))
+    got = {u: {int(x, 16) for x in re.findall(r"RNTI 0x([0-9a-f]+) Processing reconfigurationWithSync", run.ue_log[u])} for u in n}
+    for u, rnti in re.findall(r"HO acknowledged: Send reconfiguration for UE ([12])/RNTI ([0-9a-f]+)", cu):
+        u = int(u)
+        n[u] += 1
+        if run.ue_log[u] and int(rnti, 16) not in got[u]:
+            out.append((u, n[u]))
+    return out
+
+
+def ho_list(found):
+    return ", ".join(f"UE{u} handover {k}" for u, k in found)
+
+
+def marks(run):
+    """[(name, handovers, text for the summary, text for valid.txt)]: marks of a run, not checks."""
+    return [("J6", ho_list(cu_faults(run)), "CU fault", "handovers that the CU never completed (late message dropped)"),
+            ("J7", ho_list(lost_commands(run)), "command lost", "handover commands that never reached the UE")]
 
 
 def checks(run):
@@ -309,8 +336,8 @@ def results(run, summary, valid, why):
     row = {k: "-" for k in SUMMARY}
     row.update(time=time.strftime("%Y-%m-%dT%H:%M:%S"), scenario=run.set.get("scenario", "-"), mode=run.mode or "-",
                run=run.set.get("run", "-"), valid=valid, why=why, dir=os.path.basename(run.dir))
-    if cu_note(run):   # a mark: the column "valid" does not change
-        row["why"] = ";".join(x for x in (why, f"J6 NOTE CU fault: {cu_note(run)}".replace(",", ";")) if x)
+    notes = [f"{name} NOTE {short}: {hos}".replace(",", ";") for name, hos, short, _ in marks(run) if hos]
+    row["why"] = ";".join(x for x in [why, *notes] if x)   # a mark does not change the column "valid"
     m = re.search(r"^V6 \w+ hub rt min ([0-9.]+)", text(run.f("valid.txt")), re.M)
     row["rt_min"] = m[1] if m else "-"
     if run.t0 and run.tend:
@@ -357,8 +384,8 @@ def main():
     if sys.argv[1] == "checks":
         for name, ok, detail in checks(run):
             print(name, "PASS" if ok else "FAIL", detail)
-        note = cu_note(run)
-        print("J6", "NOTE" if note else "PASS", f"handovers that the CU never completed (late message dropped): {note or 'none'}")
+        for name, hos, _, what in marks(run):
+            print(name, "NOTE" if hos else "PASS", f"{what}: {hos or 'none'}")
     else:
         results(run, *sys.argv[3:6])
     return 0

@@ -41,6 +41,8 @@ mode_file_want() {
 # N9 delay (note section 4.1): "<namespace>:<device>:<peer UPF address>" for each end of the I-UPF - PSA-A link.
 # Device names: RAN/interfaces/netns.sh link_br() makes "v-<suffix>-core" (suffix upf, psaa).
 N9_ENDS="$UPF_NS:v-upf-core:$PSA_A_CORE_IP $PSA_A_NS:v-psaa-core:$UPF_CORE_IP"
+# The same for the I-UPF - PSA-B link (joint tests with a slow PSA-B, 14 Dec). The I-UPF end is the same device.
+N9_ENDS_B="$UPF_NS:v-upf-core:$PSA_B_CORE_IP $PSA_B_NS:v-psab-core:$UPF_CORE_IP"
 
 # Expected subscriber data (note section 2, check V11). One line per UE:
 #   <SUPI> <GPSI> <flow filter> <precedence> <5QI>
