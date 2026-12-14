@@ -15,6 +15,7 @@ import p1_eval    # noqa: E402
 import p3_eval    # noqa: E402
 import p5_late    # noqa: E402
 import p6_start   # noqa: E402
+import p7_harq    # noqa: E402
 
 PORT = 32152
 
@@ -185,6 +186,82 @@ class P6(unittest.TestCase):
             self.assertIn(want, p6_start.evaluate(new + old, 20)[-1])
         self.assertAlmostEqual(p6_start.fisher(5, 20, 0, 20), 0.0236, places=3)
         self.assertAlmostEqual(p6_start.fisher(3, 11, 7, 210), 0.0092, places=3)     # the runs until 14 Dec
+
+
+class P7(unittest.TestCase):
+    """Feedback of data blocks: the lines of oai-du-harq-log.patch and oai-ue-harq-log.patch."""
+    T = 1797247000.0
+
+    def logs(self, kinds):
+        """One feedback of two blocks (or one) for each item, every 20 ms. Returns (ue text, du text)."""
+        ue, du = [], []
+        for i, k in enumerate(kinds):
+            t, f = self.T + 0.02 * i, 2 * i % 1024
+            line = lambda dt, txt: f"\x1b[0m\x1b[32m{t + dt:.6f} [NR_MAC] [e2e-ts harq] {txt}\x1b[0m"   # noqa: E731
+            two = k != "alone, silent"
+            for nr in (1, 2) if two else (1,):
+                du.append(line(nr / 1e4, f"tx {f}.{nr} UE b2a5 pid {nr} round 0 ndi 1 fb {f}.8 nr {nr} tbs 400 srb1 {300 if nr == 2 else 0}"))
+                if not (k == "second missed" and nr == 2 or k in ("first missed", "alone, silent") and nr == 1):
+                    ue.append(line(nr / 1e4, f"grant {f}.{nr} UE b2a5 pid {nr} new 1 fb {f}.8 nr {nr}"))
+            bits, value = {"ok": (2, 3), "second missed": (1, 1), "first missed": (2, 2), "not decoded": (2, 1), "alone, silent": (0, 0)}[k]
+            if bits:
+                ue.append(line(.004, f"send {f}.8 UE b2a5 bits {bits} value {value}"))
+            for nr in (1, 2) if two else (1,):
+                ack = 1 if k in ("ok", "second missed", "alone, silent") else value >> (nr - 1) & 1
+                du.append(line(.0041, f"rx {f}.8 UE b2a5 bits {2 if two else 1} bit {nr} pid {nr} ack {ack} conf 1 ok {ack}"))
+        return "\n".join(ue), "\n".join(du)
+
+    def test_one_signal(self):
+        ok, txt, info = p7_harq.evaluate(*(lambda u, d: (u, [d, ""]))(*self.logs((["ok"] * 9 + ["second missed", "first missed", "not decoded"]) * 100)))
+        self.assertTrue(ok, txt)      # 1200 feedbacks = 24 s: each frame number comes 2 or 3 times
+        self.assertIn("2400 blocks for UE2, 200 grants missed, 100 blocks wrongly counted as delivered: one signal for two blocks 100", txt)
+        self.assertIn("missed grant, block 1 of 2 in its feedback: 100, of these counted as delivered 0", info)
+        self.assertIn("missed grant, block 2 of 2 in its feedback: 100, of these counted as delivered 100", info)
+        self.assertEqual(sum("LOST RRC message" in x for x in info), 100)
+
+    def test_other_cause_and_no_decision(self):
+        u, d = self.logs(["ok", "alone, silent"] * 50 + ["ok"])
+        ok, txt, _ = p7_harq.evaluate(u, ["", d])
+        self.assertFalse(ok)
+        self.assertIn("UE2 sent nothing 50", txt)
+        u, d = self.logs(["second missed", "ok"] * 5)
+        self.assertIn("no decision", p7_harq.evaluate(u, [d, ""])[1])
+
+    def test_blocks_after_the_handover_do_not_count(self):
+        u, d = self.logs(["second missed", "ok"] * 40)
+        u = "\n".join(u.splitlines()[:10])
+        self.assertLess(len(p7_harq.blocks(p7_harq.parse(u), [p7_harq.parse(d)])), 10)
+
+    def fix(self, bad, late, n=400, reading=True):
+        """n times: a block in the SIB1 slot and the next block of the same process. bad: "no", "repeat" or "size" (warning line)."""
+        ue, du, rt = [], [], []
+        for i in range(n):
+            t, f = self.T + 0.02 * i, 2 * i % 1024
+            if reading:
+                ue.append(f"{t + .001:.6f} [NR_MAC] Got NACK on NR-BCCH-DL-SCH-Message (SIB1)")
+            for k, (at, ndi) in enumerate(((f"{f}.0", 1), (f"{f}.5", 0))):
+                new = 0 if k and bad == "repeat" else 1
+                if k and bad == "size":
+                    ue.append(f"{t + .0025:.6f} [NR_MAC] NDI indicates re-transmission but computed TBS 400 doesn't match with what previously stored 300")
+                du.append(f"{t + k * .0025:.6f} [NR_MAC] [e2e-ts harq] tx {at} UE b2a5 pid 3 round 0 ndi {ndi} fb {f}.8 nr 1 tbs 400 srb1 0")
+                ue.append(f"{t + k * .0025:.6f} [NR_MAC] [e2e-ts harq] grant {at} UE b2a5 pid 3 new {new} fb {f}.8 nr 1")
+            for j in range(20):
+                rt.append({"lost": "false", "timestamps": {"server": {"send": {"wall": int((t + j / 1000) * 1e9)}}}, "delay": {"receive": (43 if j < late else 5) * 10**6}})
+        return p7_harq.evaluate_fix("\n".join(ue), ["\n".join(du), ""], {"round_trips": rt + [{"lost": "true"}]})
+
+    def test_fix(self):
+        ok, txt, _ = self.fix("no", 0)
+        self.assertTrue(ok, txt)
+        self.assertIn("0 of 800 new blocks", txt)
+        for bad in ("repeat", "size"):
+            ok, txt, _ = self.fix(bad, 0)
+            self.assertFalse(ok)
+            self.assertIn("reads SIB1: 400 of 400;", txt)
+        self.assertFalse(self.fix("no", 1)[0])                       # 5 % late packets
+        for kw in ({"n": 200}, {"reading": False}):
+            ok, txt, _ = self.fix("no", 0, **kw)
+            self.assertFalse(ok)
+            self.assertIn("no decision", txt)
 
 
 if __name__ == "__main__":

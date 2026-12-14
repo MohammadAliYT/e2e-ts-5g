@@ -35,9 +35,14 @@ tpool=(--thread-pool N)
 # RFsim client of the hub (quoted: [0] would otherwise be a shell glob pattern)
 rfsim=('--rfsimulator.[0].serveraddr' "$ran_ip" '--rfsimulator.[0].serverport' "$hub_port")
 
+# UE_BIN: another nr-uesoftmodem, made by tools/build-cu-variant.sh. Default: the binary of the lab. E2E_HARQ_LOG=1: log lines of
+# oai-ue-harq-log.patch (pilot P7); the binary of the lab does not read it.
+bin=${UE_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-uesoftmodem}
+[[ -x $bin ]] || { echo "UE program not found: $bin" >&2; exit 1; }
+
 work="$root/results/f1-smoke/$ue"
 mkdir -p "$work"; cd "$work"
 # E2E_NEIGH_DIAG=1: neighbour-measurement diag lines (oai-ue-neigh-known-pci.patch); sudo drops it, so pass it on
 sudo ip netns exec "$ns" env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" \
-  "$root/upstream/oai/cmake_targets/ran_build/build/nr-uesoftmodem" \
+  E2E_HARQ_LOG="${E2E_HARQ_LOG:-0}" "$bin" \
   -O "$conf" --rfsim "${radio[@]}" "${tpool[@]}" "${rfsim[@]}" "$@" 2>&1 | tee "$ue.log"

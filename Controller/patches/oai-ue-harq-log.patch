@@ -1,0 +1,50 @@
+diff --git a/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c b/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
+--- a/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
++++ b/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
+@@ -438,6 +438,17 @@
+   return cfg && cfg->resourceSetToAddModList && cfg->resourceSetToAddModList->list.array[0];
+ }
+ 
++/* e2e-ts patch (oai-ue-harq-log.patch): E2E_HARQ_LOG=1 writes one line for each DL grant that the UE received and each feedback that it sends. Default off. */
++static bool e2e_harq_log(void)
++{
++  static int on = -1;
++  if (on < 0) {
++    const char *v = getenv("E2E_HARQ_LOG");
++    on = v != NULL && strcmp(v, "1") == 0;
++  }
++  return on == 1;
++}
++
+ static void set_harq_status(NR_UE_MAC_INST_t *mac,
+                             uint8_t pucch_id,
+                             uint8_t harq_id,
+@@ -521,6 +532,18 @@
+         current_harq->ul_slot,
+         data_toul_fb,
+         current_harq->dai_cumul);
++  /* e2e-ts patch (oai-ue-harq-log.patch): fb = UL slot of the feedback, nr = number of this block in that feedback (DAI + 1) */
++  if (e2e_harq_log())
++    LOG_A(NR_MAC,
++          "[e2e-ts harq] grant %d.%d UE %04x pid %d new %d fb %d.%d nr %d\n",
++          frame,
++          slot,
++          mac->crnti,
++          harq_id,
++          new_data,
++          current_harq->ul_frame,
++          current_harq->ul_slot,
++          current_harq->dai_cumul);
+ }
+ 
+ static int nr_ue_process_dci_ul_00(NR_UE_MAC_INST_t *mac,
+@@ -2604,6 +2627,9 @@
+     LOG_E(MAC,"PUCCH Error for number of bits for acknowledgment\n");
+     return false;
+   }
++  /* e2e-ts patch (oai-ue-harq-log.patch): value: bit 0 = block number 1, 1 = received */
++  if (e2e_harq_log())
++    LOG_A(NR_MAC, "[e2e-ts harq] send %d.%d UE %04x bits %d value %d\n", frame, slot, mac->crnti, O_ACK, o_ACK);
+ 
+   NR_PUCCH_Config_t *pucch_Config = current_UL_BWP ? current_UL_BWP->pucch_Config : NULL;
+   // Any HARQ on 9.2.1 keeps the whole occasion on Table 9.2.1-1 (PRI/set at DCI)

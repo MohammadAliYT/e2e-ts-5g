@@ -105,8 +105,13 @@ if [[ $node == cu && -n ${CU_BIN:-} ]]; then
   [[ -x $CU_BIN ]] || { echo "CU_BIN not found: $CU_BIN" >&2; exit 1; }
   bin=$CU_BIN; echo "CU binary: $CU_BIN"
 fi
+# DU_BIN (both DUs): the same for the DUs. E2E_HARQ_LOG=1: log lines of oai-du-harq-log.patch (pilot P7).
+if [[ $node == du* && -n ${DU_BIN:-} ]]; then
+  [[ -x $DU_BIN ]] || { echo "DU_BIN not found: $DU_BIN" >&2; exit 1; }
+  bin=$DU_BIN; echo "DU binary: $DU_BIN"
+fi
 
 sudo ip netns exec "$RAN_NS" env E2E_SRB_SN_LOG="${E2E_SRB_SN_LOG:-0}" \
-  E2E_SRB1_REORDER_MS="${E2E_SRB1_REORDER_MS:-0}" \
+  E2E_SRB1_REORDER_MS="${E2E_SRB1_REORDER_MS:-0}" E2E_HARQ_LOG="${E2E_HARQ_LOG:-0}" \
   "$bin" \
   -O "$config" "${args[@]}" 2>&1 | tee "$node.log"

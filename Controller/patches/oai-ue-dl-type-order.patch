@@ -1,0 +1,13 @@
+diff --git a/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c b/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
+--- a/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
++++ b/openair2/LAYER2/NR_MAC_UE/nr_ue_procedures.c
+@@ -1516,6 +1516,9 @@
+     number_rbs = count_bits(temp_bitmap, 9);
+   }
+ 
++  /* e2e-ts patch (oai-ue-dl-type-order.patch): get_cw_info() reads pdu_type. Without this line it reads the old value of the list entry:
++   * after a SIB1 grant in this slot it is SI, then the NDI is not stored and the next block of this process is not delivered. */
++  dl_conf_req->pdu_type = FAPI_NR_DL_CONFIG_TYPE_DLSCH;
+   int cw_idx = 0;
+   NR_UE_DL_HARQ_STATUS_t *current_harq = NULL;
+   if (cw0) {

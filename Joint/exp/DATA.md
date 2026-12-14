@@ -78,7 +78,7 @@ Abbreviations: BLER = block error rate, BSR = buffer status report, CU = central
 
 | File | Content |
 |---|---|
-| `settings.txt` | timeline, mode, git revision, load, start values, CU program (`CU_BIN`, `CU_SHA256`) and its limit for SRB1 (`SRB1_LIMIT_MS`, 0 = none), `t0`, `tend`. Runs without these three lines used the CU of the lab |
+| `settings.txt` | timeline, mode, git revision, load, start values, CU program (`CU_BIN`, `CU_SHA256`) and its limit for SRB1 (`SRB1_LIMIT_MS`, 0 = none), UE program (`UE_BIN`, `UE_SHA256`; `UE_FIX` 1 = with oai-ue-dl-type-order.patch), `t0`, `tend`. Runs without these lines used the CU and the UE program of the lab |
 | `controller-settings.txt` | all values that both controllers really used |
 | `valid.txt` | one line per check. `FAIL` or `INVALID` in a line = the run does not count |
 | `rt.txt` | rt each 10 s |

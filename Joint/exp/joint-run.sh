@@ -23,6 +23,10 @@
 #             (Controller/patches/oai-cu-srb1-reorder-limit.patch, pilot P5 of 14 Dec); it then uses build/cu-variant/srb1limit
 #             (tools/build-cu-variant.sh). A run is INVALID if the limit did not reach the CU.
 #   CU_BIN    another nr-softmodem for the CU only. settings.txt has the CU and the limit of each run.
+#   UE_FIX    0 (default) = the UE program of the lab. 1 = both UEs with Controller/patches/oai-ue-dl-type-order.patch (pilot P7 of
+#             14 Dec 16:15: UE2 no longer throws away DL blocks while it reads SIB1). Build, no sudo, lab down:
+#             TARGET=nr-uesoftmodem tools/build-cu-variant.sh oai-ue-dl-type-order.patch uefix
+#             settings.txt has the UE program of each run. Do not compare runs with and without it.
 # A3_MARGIN=60: with the default of 8 dB the CU hands over by itself (rrc_gNB_a3_report_only.c, emergency_reason).
 #   Pilot P4 (13 Dec): no handover by the CU with 60 dB.
 # Checks: V1 to V6, V9, V11 to V15 of the core runner (Core/exp/lib/valid.sh) and J1 to J7 (Joint/exp/joint_eval.py; J6 and J7 only mark a run).
@@ -47,6 +51,10 @@ SRB1_LIMIT_MS=${SRB1_LIMIT_MS:-0}
 CU_BIN=${CU_BIN:-}
 [[ -z $CU_BIN && $SRB1_LIMIT_MS != 0 ]] && CU_BIN=$root/build/cu-variant/srb1limit/nr-softmodem-srb1limit
 cu_bin=${CU_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-softmodem}   # what RAN/run-node.sh starts
+UE_FIX=${UE_FIX:-0}
+ue_var=$root/build/cu-variant/uefix
+UE_BIN=""; [[ $UE_FIX == 1 ]] && UE_BIN=$ue_var/nr-uesoftmodem-uefix
+ue_bin=${UE_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-uesoftmodem}   # what UE/run-ue.sh starts
 
 # --- checks before the first run ---
 [[ $EUID -eq 0 ]] || { echo "run with sudo (usage: header of the script)"; exit 1; }
@@ -61,6 +69,10 @@ done
 [[ $SRB1_LIMIT_MS =~ ^(0|[1-9][0-9]{0,3})$ ]] && ((SRB1_LIMIT_MS <= 3000)) || { echo "SRB1_LIMIT_MS: 0 to 3000"; exit 1; }
 [[ -x $cu_bin ]] || { echo "CU not found: $cu_bin (build: tools/build-cu-variant.sh)"; exit 1; }
 [[ $SRB1_LIMIT_MS == 0 ]] || grep -q 'e2e-ts srb1-limit' "$cu_bin" || { echo "this CU has no limit for SRB1: $cu_bin"; exit 1; }
+[[ $UE_FIX == 0 || $UE_FIX == 1 ]] || { echo "UE_FIX: 0 or 1"; exit 1; }
+[[ -x $ue_bin ]] || { echo "UE program not found: $ue_bin (build: header of the script)"; exit 1; }
+# the patch adds no text to the program, so look in the source that the build used
+[[ $UE_FIX == 0 ]] || grep -qrF 'oai-ue-dl-type-order.patch' "$ue_var/src" || { echo "built without the patch: $ue_bin"; exit 1; }
 v=$(compgen -e | grep '^E2E_' | paste -sd ' ')
 [[ -z $v ]] || { echo "use RAN_ENV or CORE_ENV, not: $v"; exit 1; }
 for v in $RAN_ENV $CORE_ENV; do
@@ -158,13 +170,16 @@ run_one() { # <mode> <run number>; $run is set
     echo "CAM_RATE_MBIT=$CAM_RATE_MBIT"; echo "RATE_B_MBIT=$RATE_B_MBIT"; echo "PROBE_MS=$PROBE_MS"
     echo "A3_MARGIN=$A3_MARGIN"; echo "HUB_INIT=$hub_init"; echo "RAN_ENV=$RAN_ENV"; echo "CORE_ENV=$CORE_ENV"
     echo "CU_BIN=${cu_bin#"$root"/}"; echo "CU_SHA256=$(sha256sum <"$cu_bin" | cut -c1-16)"; echo "SRB1_LIMIT_MS=$SRB1_LIMIT_MS"
+    echo "UE_BIN=${ue_bin#"$root"/}"; echo "UE_SHA256=$(sha256sum <"$ue_bin" | cut -c1-16)"; echo "UE_FIX=$UE_FIX"
   } >"$run/settings.txt"
   [[ $mode == ran || $mode == both ]] && decide=(E2E_DECIDE=1)
   [[ $mode == core || $mode == both ]] && policy=rules
   [[ $mode == joint* ]] && prog=$root/Joint/ctrl/joint_ctrl.py
   [[ $mode == joint-new ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on)
 
-  CU_BIN=$CU_BIN E2E_SRB1_REORDER_MS=$SRB1_LIMIT_MS pilot_lab b0 report "$hub_init"
+  CU_BIN=$CU_BIN UE_BIN=$UE_BIN E2E_SRB1_REORDER_MS=$SRB1_LIMIT_MS pilot_lab b0 report "$hub_init"
+  # /proc: the program that runs, not the one that was asked for
+  (($(ls -l /proc/[0-9]*/exe 2>/dev/null | grep -cF -- "-> $ue_bin") >= 2)) || stop_here "the UEs do not run $ue_bin"
   if [[ $SRB1_LIMIT_MS != 0 ]]; then   # one line per UE, when the CU sets up SRB1
     for ((x = 0; x < 10; x++)); do
       (($(grep -c "e2e-ts srb1-limit.* at most $SRB1_LIMIT_MS ms" "$root/results/lab/cu.out") >= 2)) && break; sleep 1

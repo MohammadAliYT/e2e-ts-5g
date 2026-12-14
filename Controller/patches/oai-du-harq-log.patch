@@ -1,0 +1,122 @@
+diff --git a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch.c b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch.c
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch.c
+@@ -1035,6 +1035,17 @@
+   return harq;
+ }
+ 
++/* e2e-ts patch (oai-du-harq-log.patch): E2E_HARQ_LOG=1 writes one line for each DL data block that the DU sends to a UE. Default off. */
++static bool e2e_harq_log(void)
++{
++  static int on = -1;
++  if (on < 0) {
++    const char *v = getenv("E2E_HARQ_LOG");
++    on = v != NULL && strcmp(v, "1") == 0;
++  }
++  return on == 1;
++}
++
+ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
+                                 NR_UE_info_t *UE,
+                                 NR_UE_harq_t *harq,
+@@ -1048,6 +1059,7 @@
+   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+   const int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
+   const uint32_t TBS = sched_pdsch->tb_size;
++  int e2e_srb1 = 0; // e2e-ts patch (oai-du-harq-log.patch): bytes of SRB1 in a new block
+ 
+   if (harq->round != 0) { /* retransmission */
+     /* we do not have to do anything, since we do not require to get data
+@@ -1133,6 +1145,8 @@
+ 
+         T(T_GNB_MAC_LCID_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(lcid), T_INT(lcid_bytes), T_INT(nr_rlc_tx_list_occupancy(rnti, lcid)));
+         UE->mac_stats.dl.lc_bytes[lcid] += lcid_bytes;
++        if (lcid == 1)
++          e2e_srb1 += lcid_bytes; // e2e-ts patch (oai-du-harq-log.patch)
+       }
+     } else if (get_softmodem_params()->phy_test || get_softmodem_params()->do_ra) {
+       /* we will need the large header, phy-test typically allocates all
+@@ -1208,6 +1222,21 @@
+       T_BUFFER(harq->transportBlock.buf, TBS));
+     T(T_GNB_MAC_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(sched_pdsch->mcs), T_INT(TBS));
+   }
++  /* e2e-ts patch (oai-du-harq-log.patch): fb = UL slot of the feedback, nr = number of this block in that feedback (DAI + 1) */
++  if (e2e_harq_log() && sched_pdsch->pucch_allocation >= 0)
++    LOG_A(NR_MAC,
++          "[e2e-ts harq] tx %d.%d UE %04x pid %d round %d ndi %d fb %d.%d nr %d tbs %u srb1 %d\n",
++          frame,
++          slot,
++          rnti,
++          current_harq_pid,
++          harq->round,
++          harq->ndi,
++          harq->feedback_frame,
++          harq->feedback_slot,
++          sched_ctrl->sched_pucch[sched_pdsch->pucch_allocation].dai_c,
++          TBS,
++          e2e_srb1);
+ }
+ 
+ static void fill_dl_tx_request(post_process_pdsch_t *pdsch,
+diff --git a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_uci.c b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_uci.c
+--- a/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_uci.c
++++ b/openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_uci.c
+@@ -16,6 +16,18 @@
+ #include "common/utils/T/T.h"
+ #include "common/utils/nr/nr_common.h"
+ #include "nfapi/oai_integration/vendor_ext.h"
++
++/* e2e-ts patch (oai-du-harq-log.patch): E2E_HARQ_LOG=1 writes one line for each feedback bit that the DU reads. Default off. */
++static bool e2e_harq_log(void)
++{
++  static int on = -1;
++  if (on < 0) {
++    const char *v = getenv("E2E_HARQ_LOG");
++    on = v != NULL && strcmp(v, "1") == 0;
++  }
++  return on == 1;
++}
++
+ static void nr_fill_nfapi_pucch(nr_cell_sched_t *cell, frame_t frame, slot_t slot, const NR_sched_pucch_t *pucch, NR_UE_info_t* UE)
+ {
+ 
+@@ -951,6 +963,19 @@
+       LOG_D(NR_MAC,"%4d.%2d bit %d pid %d ack/nack %d\n",frame, slot, harq_bit,pid,harq_value);
+       nr_mac_update_pdcch_closed_loop_adjust(sched_ctrl, harq_confidence != 0);
+       bool success = harq_value == 0 && harq_confidence == 0;
++      /* e2e-ts patch (oai-du-harq-log.patch) */
++      if (e2e_harq_log())
++        LOG_A(NR_MAC,
++              "[e2e-ts harq] rx %d.%d UE %04x bits %d bit %d pid %d ack %d conf %d ok %d\n",
++              frame,
++              slot,
++              UE->rnti,
++              uci_01->harq.num_harq,
++              harq_bit + 1,
++              pid,
++              harq_value == 0,
++              harq_confidence == 0,
++              success);
+       // TCI state switch occurs at the first slot that is after slot n_+ T_HARQ + 3N_sf_slot (8.10.3 of 38.133)
+       if (success && harq->start_tci_timer) {
+         int slots = 3 * cell->frame_structure.numb_slots_frame / 10;
+@@ -1055,6 +1080,19 @@
+       LOG_D(NR_MAC,"%4d.%2d bit %d pid %d ack/nack %d\n",frame, slot, harq_bit, pid, acknack);
+       // TCI state switch occurs at the first slot that is after slot n_+ T_HARQ + 3N_sf_slot (8.10.3 of 38.133)
+       bool success = uci_234->harq.harq_crc != 1 && acknack;
++      /* e2e-ts patch (oai-du-harq-log.patch) */
++      if (e2e_harq_log())
++        LOG_A(NR_MAC,
++              "[e2e-ts harq] rx %d.%d UE %04x bits %d bit %d pid %d ack %d conf %d ok %d\n",
++              frame,
++              slot,
++              UE->rnti,
++              uci_234->harq.harq_bit_len,
++              harq_bit + 1,
++              pid,
++              acknack,
++              uci_234->harq.harq_crc != 1,
++              success);
+       if (success && harq->start_tci_timer) {
+         int slots = 3 * cell->frame_structure.numb_slots_frame / 10;
+         nr_timer_setup(&sched_ctrl->tci_beam_switch, slots, 1);

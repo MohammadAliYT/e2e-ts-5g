@@ -89,16 +89,16 @@ for c in "${hub_cmds[@]}"; do
   printf '%s\n' "$c" | sudo ip netns exec "$RAN_NS" nc -q 1 127.0.0.1 "$hub_ctrl" | sed "s/^/  hub: $c -> /"
 done
 for ((j=1; j<=ndu; j++)); do
-  bg du$j env DU_EXTRA="${DU_EXTRA:-}" RAN/run-node.sh du$j   # sudo drops the variable, so pass it on
+  bg du$j env DU_EXTRA="${DU_EXTRA:-}" DU_BIN="${DU_BIN:-}" E2E_HARQ_LOG="${E2E_HARQ_LOG:-0}" RAN/run-node.sh du$j   # sudo drops the variable, so pass it on
   wait_for "DU$j connected to hub" 40 "$(conn_test "$RAN_NS" $((4042+j)) 1)"
 done
 
 echo "== UEs via hub (one after another -> CU UE IDs 1 and 2)"
-bg ue1 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" UE/run-ue.sh ue1 ${UE1_EXTRA:-}   # UE1_EXTRA unquoted: split into words
+bg ue1 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" UE_BIN="${UE_BIN:-}" E2E_HARQ_LOG="${E2E_HARQ_LOG:-0}" UE/run-ue.sh ue1 ${UE1_EXTRA:-}   # UE1_EXTRA unquoted: split into words
 wait_for "UE1 has IP" 90 "$(ue_ip_test "$UE1_NS" ue1)"
 ues=(1)
 if ((nue >= 2)); then
-  bg ue2 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" UE/run-ue.sh ue2 ${UE2_EXTRA:-}   # UE2_EXTRA unquoted: split into words
+  bg ue2 env E2E_NEIGH_DIAG="${E2E_NEIGH_DIAG:-0}" E2E_SSB_CANCEL_CONN="${E2E_SSB_CANCEL_CONN:-fail}" UE_BIN="${UE_BIN:-}" E2E_HARQ_LOG="${E2E_HARQ_LOG:-0}" UE/run-ue.sh ue2 ${UE2_EXTRA:-}   # UE2_EXTRA unquoted: split into words
   wait_for "UE2 has IP" 90 "$(ue_ip_test "$UE2_NS" ue2)"
   ues=(1 2)
 fi
