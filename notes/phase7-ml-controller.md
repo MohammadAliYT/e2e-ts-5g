@@ -1,0 +1,147 @@
+# Phase 7: ML for the joint controller (plan)
+
+Status: 15 Dec 2026. Plan only. No ML code yet. Branch `ml-controller` (from `joint-controller`, commit `ce278ed`). The decisions in section 9 are open (Ali).
+
+Abbreviations: BSR = buffer status report, CPU = central processing unit, DU = distributed unit, F1 score = harmonic mean of precision and recall, HARQ = hybrid automatic repeat request, KPI = key performance indicator, LSTM = long short-term memory (a recurrent neural network), MAC = medium access control, ML = machine learning, PSA = PDU session anchor, RL = reinforcement learning, RLC = radio link control, rt = real-time factor of the RFsim hub, SNR = signal-to-noise ratio, UE = user equipment, UL = uplink.
+
+Names: as in the phase 6 note. UE1 = upload, UE2 = small packets with a deadline of 10 ms. "PSA change" = a UE flow moves to the other PSA.
+
+## 1. Goal
+
+1. The rule-based controller `joint-new` (phase 6) stays the base. It keeps all safety checks (for example `E2E_TARGET_CHECK`).
+2. An ML model gives advice to the controller. The advice can make a move earlier. It does not replace the rules. (Proposal, decision 1 in section 9.)
+3. We measure if the advice is better than `joint-new` alone. A result "no gain" is also a valid result for the thesis.
+
+## 2. Work in four steps (Ali, 15 Dec)
+
+| Step | Work | Result |
+|---|---|---|
+| 1 | List the data that we collect now, and the gaps (section 3) | data list, `Joint/exp/DATA.md` complete |
+| 2 | Make more runs to get more data (section 5) | runs with random timelines, all with the 10 ms radio values |
+| 3 | Train the model on these runs (section 6) | model, scores on held-out runs |
+| 4 | Test the output of the model: first offline, then in the lab (section 7) | comparison with `joint-new` |
+
+## 3. Step 1: the data that we collect now
+
+Each run of `Joint/exp/joint-run.sh` writes one folder. `Joint/exp/DATA.md` gives each column, its unit and its source.
+
+| Group | File | Period | Use for ML |
+|---|---|---|---|
+| Radio, fine | `mac_raw.csv`, `rlc_raw.csv` | 10 ms (one report per DU) | input: trends inside one second (SNR, MCS, BLER, HARQ rounds, BSR, buffers, waiting time) |
+| Radio, per second | `ran.csv`, `ran_state.csv` | 1 s | input: the same values as the controller sees; RSRP of both cells, serving DU |
+| Noise of each DU | `ran.csv` (`noise_du1`, `noise_du2`) | 1 s, value of the last 5 s | input |
+| Core delay | `echo.csv` | 1 s | input: GTP-U echo time of each PSA |
+| PSA queue | `queue.csv` | 1 s | input: drops and queue length of each PSA link |
+| PSA counters | `counters.csv` | 1 s | input: packets into each PSA and at the DN. Also the source of the UE1 KPI |
+| UE2 packets | `robot-irtt.json` | 10 ms, each packet | target: deadline met or not (UL and DL). Not an input (the controller does not see it) |
+| Probe through PSA-A | `probe-irtt.json` | 20 ms | input (the controller reads the probe) |
+| Decisions | `ran_decide.csv`, `decisions.csv`, `moves.csv` | 1 s, per move | input: the state of the rules. Also the baseline: when did the rules move |
+| True cause | `events.csv`, `labels.csv` | per event | target for the cause (section 6). Never an input |
+| Lab health | `rt.txt`, `valid.txt`, `settings.txt` | 10 s, per run | filter: only valid runs |
+
+What we have today (`results/joint/summary.csv`, 15 Dec): 416 valid runs in 16 timelines. Modes: `joint-new` 155, `joint` 59, `both` 54, `ran` 53, `core` 48, `none` 47. A run has about 150 s of timeline.
+
+Gaps:
+
+1. **No 10 ms radio values** in these 416 runs. Only the 3 runs of the A/B test of 15 Dec have them. The 10 ms values are saved only with `RAW_LOG=1`. Default is 0.
+2. **Fixed timelines.** The events start at the same times and in the same order in each run of a timeline. A model can learn the clock and not the network (phase 6 note, section 6.4 item 2).
+3. **Different code versions.** The rules of `joint-new` changed on 13 to 15 Dec, and `UE_FIX` changed on 14 Dec. `settings.txt` has the git revision. The training set must use one version of the rules, or keep the version as a column.
+4. **Core values only each 1 s.** A queue on a PSA link can grow faster. Logging each 100 ms is possible but has an unknown cost (hypothesis; the check is an A/B lab test like the one of 15 Dec).
+
+## 4. Where `joint-new` loses its seconds (the room for ML)
+
+KPI "both good" = the share of seconds in which UE2 has at least 50 % of its packets within 10 ms in UL and DL, and UE1 loses less than 5 % (`Joint/exp/joint_eval.py`). The 25 valid runs of `joint-new` in tests 6 to 10 (batch of 14 and 15 Dec) have 3838 seconds. 220 seconds (5.7 %) are not good. The table puts each bad second into one class (offline script, 15 Dec, same rule as `joint_eval.kpis`):
+
+| Class of the bad second | Seconds | % of all seconds | Can ML reduce it? |
+|---|---|---|---|
+| after an event, before the controller moved | 105 | 2.7 | yes: an earlier warning gives an earlier move |
+| up to 3 s after a move (the move itself) | 54 | 1.4 | little: only if the move comes before the link is bad |
+| no event and no move in the last 10 s | 49 | 1.3 | no: limit of the UL radio of the lab (48 of them in test 10) |
+| after an event and a move, more than 3 s later | 12 | 0.3 | maybe |
+
+Part that fails: UE2 UL in 152 of the 220 seconds, UE2 UL and DL in 33, UE1 loss in 17, UE2 UL and UE1 loss in 18.
+
+Meaning:
+
+1. On these tests, ML can add at most about 2.7 points to "both good". A realistic gain is about 1 point. The first class is an upper limit: some events need no move, and the window of 10 s is a free choice.
+2. The difference between runs of one test is up to 2 points (for example test 9: 95.5 to 97.7 %). With 5 runs per test, a gain of 1 point in the mean is not significant.
+3. Thus the mean of "both good" on the known tests is not the main measure. The main measures are in section 7.
+
+## 5. Step 2: more runs
+
+1. **Random timelines.** A generator makes timelines with random event types, sizes, start times and orders. It uses only the event types of the runner (`loss`, `noise`, `n9`, `rate`, `fault`, `cam-load`). It keeps the lab limits: no restore of a lost link inside the timeline (this gave rt 0.90, header of `Joint/exp/scenarios/c3-link-lost.txt`). The generator is new code (decision 3 in section 9).
+2. **Modes.** `none`: shows what happens without a move, thus cause and effect. `joint-new`: shows the moves of the rules and the result. The same timeline runs in both modes, with the same seed.
+3. **Switch.** `RAW_LOG=1` in all runs for ML.
+4. **Only valid runs** go into the data (`valid=yes` in `summary.csv`).
+5. **Hold-out set.** Some random timelines are only for the final test. The model never sees them in training.
+6. **Time and size.** One run takes about 4.2 min (A/B test of 15 Dec). 100 runs take about 7 h, one night. One run needs about 15 MB for the 10 ms values plus 2 to 32 MB for the other files. The disk has about 730 GB free.
+
+## 6. Step 3: training
+
+### 6.1 Training table
+
+An offline script joins the files of one run into one table. One row per UE and second (the controller decides each 1 s). It runs after the test, so it does not load the lab.
+
+- **Inputs:** the values of section 3 that the controller can see at this second. From the 10 ms values: mean, minimum, maximum and slope in the last 0.1 s, 1 s and 3 s. From the 1 s values: the last value and the change from the last second.
+- **Target A (early warning):** the second is bad (KPI rule of section 4) in the next 1 to 3 s. Yes or no.
+- **Target B (cause):** the type of the active event from `labels.csv`: radio, core, both or none.
+- **Not an input:** `events.csv`, `labels.csv`, the timeline time, the run name.
+
+### 6.2 Model
+
+| Model | Fit for our data | Reason |
+|---|---|---|
+| Gradient-boosted trees (LightGBM or XGBoost) | first choice | Good with some ten thousand rows. Gave the best result for link failure prediction from KPIs in [ITU Journal 2022](https://itu.int/pub/S-JNL-VOL3.ISSUE2-2022-A15) (from a search summary, to be checked in the paper). Shows the importance of each input. Fast at each second |
+| Decision tree, random forest | baseline | Easy to explain. A random forest was best in a comparison of handover prediction models ([NSF PAR](https://par.nsf.gov/servlets/purl/10470111), to be read) |
+| LSTM or newer sequence models | later, only with much more data | Better in a large 5G data set from trains ([arXiv 2511.08851](https://arxiv.org/abs/2511.08851v1)), with much more data than we have |
+| Deep RL, offline RL | no | Not enough data. The logs show only the moves of the rules (phase 6 note, section 6.4) |
+
+The model is chosen after we know the data (phase 6 note, decision 3).
+
+### 6.3 Split and scores
+
+1. Split by run and by timeline, never by row. Rows of one run are almost the same.
+2. Target A: precision, recall, F1 score, false alarms per minute, and lead time (seconds between the warning and the first bad second).
+3. Target B: F1 score per cause, confusion table.
+4. Compare with the rules: when did the rules of `joint-new` move, and when would the model warn?
+
+## 7. Step 4: test of the model output
+
+1. **Offline.** Run the model on the held-out runs. Count: warnings before the rules moved, false warnings, lead time. No lab needed.
+2. **In the lab.** New mode `joint-ml` = `joint-new` plus the advice of the model. The same held-out random timelines run in `joint-new` and `joint-ml`, 5 valid runs each.
+3. **Measures.**
+   - lost seconds after an event and before the move (class 1 of section 4),
+   - time from the event to the move,
+   - wrong moves (moves that the rules or the next seconds show as not needed),
+   - "both good" and the longest outage of UE2,
+   - the same on the known tests 1 to 10, to show that the model does not make them worse.
+4. **Expected result (hypothesis).** On the known tests: about the same "both good" as `joint-new` (section 4). On the held-out random timelines: earlier moves and fewer lost seconds after an event, if the 10 ms values show the trend before the 1 s values. The offline test of step 4.1 decides if the lab test is worth the time.
+
+### 7.1 How the model runs in the controller
+
+The joint controller (`Joint/ctrl/`) uses only the Python standard library. `radio_inputs.py` reads the growing CSV files of the xApp with `CsvTail`. The same class can read `mac_raw.csv`. The xApp flushes this file each 1 s (`raw_flush()` in `loop/tick.c`), so the model gets the 10 ms values of the last second at each decision. A tree model can be exported to plain Python code, or the controller can use a library in a virtual environment (decision 4 in section 9).
+
+## 8. Limits
+
+1. Little data compared with published work (phase 6 note, section 6.4 item 1).
+2. The model learns this lab: RFsim hub, 2 DUs, 2 UEs, one CU, 2 PSAs. It does not show that the model works in a real network.
+3. The UL radio of the lab misses 2 to 13 % of the deadlines also on a good path. ML cannot remove this part (class 3 of section 4).
+4. The labels come from the timeline. They give the injected cause, not always the true effect (for example, a loss step that has no effect on the KPI).
+
+## 9. Open decisions (Ali)
+
+1. ML task: early warning (target A) and cause (target B), with the rules keeping control. Or another task.
+2. Number of random timelines, and the share for the hold-out set.
+3. Design of the timeline generator: event types, ranges of the sizes, minimum time between events.
+4. How the model runs in the controller: exported code (standard library only) or a library.
+5. Core values each 100 ms (gap 4 of section 3): an A/B lab test first, or not.
+
+## 10. Sources
+
+- [ITU Journal 2022, radio link failure prediction](https://itu.int/pub/S-JNL-VOL3.ISSUE2-2022-A15)
+- [arXiv 2511.08851, early radio link failure prediction in 5G on trains](https://arxiv.org/abs/2511.08851v1)
+- [EURECOM, radio link failure prediction in 5G networks](https://www.eurecom.fr/en/node/4901419)
+- [arXiv 2404.19671, ML handover prediction in a real O-RAN setup](https://ar5iv.labs.arxiv.org/html/2404.19671)
+- [arXiv 2404.08113, deep and transfer learning for handover in O-RAN](https://arxiv.org/html/2404.08113v2)
+- [NSF PAR, classifiers for handover prediction](https://par.nsf.gov/servlets/purl/10470111)
+- [arXiv 2508.09152, fault detection in the 5G core](https://arxiv.org/pdf/2508.09152)
