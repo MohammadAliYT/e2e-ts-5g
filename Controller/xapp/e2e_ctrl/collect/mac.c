@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "output/raw_csv.h"
 #include "state/ue_table.h"
 #include "util/time_now_us.h"
 
@@ -46,6 +47,7 @@ void collect_mac(size_t di, sm_ag_if_rd_t const* rd)
   ue_table_lock();
   for (uint32_t i = 0; i < m->len_ue_stats; i++) {
     mac_ue_stats_impl_t const* s = &m->ue_stats[i];
+    raw_mac(di, now, m->tstamp, s);
     ue_t* u = ue_table_get(di, (uint16_t)s->rnti);
     if (u == NULL)
       continue;

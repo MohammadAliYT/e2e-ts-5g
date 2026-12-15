@@ -27,6 +27,8 @@
 #             14 Dec 16:15: UE2 no longer throws away DL blocks while it reads SIB1). Build, no sudo, lab down:
 #             TARGET=nr-uesoftmodem tools/build-cu-variant.sh oai-ue-dl-type-order.patch uefix
 #             settings.txt has the UE program of each run. Do not compare runs with and without it.
+#   RAW_LOG   0 (default) or 1: the xApp also writes each MAC and RLC report (each 10 ms) to mac_raw.csv and rlc_raw.csv of the
+#             run (E2E_RAW_DIR, Controller/xapp/e2e_ctrl/output/raw_csv.h). settings.txt: RAW_LOG and xapp_cpu_s (CPU time of the xApp).
 # A3_MARGIN=60: with the default of 8 dB the CU hands over by itself (rrc_gNB_a3_report_only.c, emergency_reason).
 #   Pilot P4 (13 Dec): no handover by the CU with 60 dB.
 # Checks: V1 to V6, V9, V11 to V15 of the core runner (Core/exp/lib/valid.sh) and J1 to J7 (Joint/exp/joint_eval.py; J6 and J7 only mark a run).
@@ -52,6 +54,8 @@ CU_BIN=${CU_BIN:-}
 [[ -z $CU_BIN && $SRB1_LIMIT_MS != 0 ]] && CU_BIN=$root/build/cu-variant/srb1limit/nr-softmodem-srb1limit
 cu_bin=${CU_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-softmodem}   # what RAN/run-node.sh starts
 UE_FIX=${UE_FIX:-0}
+RAW_LOG=${RAW_LOG:-0}
+[[ $RAW_LOG == 0 || $RAW_LOG == 1 ]] || { echo "RAW_LOG: 0 or 1, not $RAW_LOG"; exit 1; }
 ue_var=$root/build/cu-variant/uefix
 UE_BIN=""; [[ $UE_FIX == 1 ]] && UE_BIN=$ue_var/nr-uesoftmodem-uefix
 ue_bin=${UE_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-uesoftmodem}   # what UE/run-ue.sh starts
@@ -171,6 +175,7 @@ run_one() { # <mode> <run number>; $run is set
     echo "A3_MARGIN=$A3_MARGIN"; echo "HUB_INIT=$hub_init"; echo "RAN_ENV=$RAN_ENV"; echo "CORE_ENV=$CORE_ENV"
     echo "CU_BIN=${cu_bin#"$root"/}"; echo "CU_SHA256=$(sha256sum <"$cu_bin" | cut -c1-16)"; echo "SRB1_LIMIT_MS=$SRB1_LIMIT_MS"
     echo "UE_BIN=${ue_bin#"$root"/}"; echo "UE_SHA256=$(sha256sum <"$ue_bin" | cut -c1-16)"; echo "UE_FIX=$UE_FIX"
+    echo "RAW_LOG=$RAW_LOG"
   } >"$run/settings.txt"
   [[ $mode == ran || $mode == both ]] && decide=(E2E_DECIDE=1)
   [[ $mode == core || $mode == both ]] && policy=rules
@@ -199,7 +204,7 @@ run_one() { # <mode> <run number>; $run is set
   [[ $RATE_B_MBIT == off ]] || rate_set b "$RATE_B_MBIT" >>"$run/steps.txt" 2>&1 || stop_here "rate limit of PSA-B not set"
   grep -q ' FAIL ' "$VALID_LOG" && stop_here "a check failed before the timeline"
   # shellcheck disable=SC2086 # RAN_ENV is a list
-  xapp_start "${decide[@]}" $RAN_ENV
+  xapp_start "${decide[@]}" $RAN_ENV $([[ $RAW_LOG == 1 ]] && echo "E2E_RAW_DIR=$run")
 
   echo "UE1 $(ueip 1) UE2 $(ueip 2)" >"$run/ue-ip-before.txt"
   m_n4_start "$run/n4.pcap"
@@ -245,6 +250,8 @@ run_one() { # <mode> <run number>; $run is set
   tend=$(awk -v a="$t0" -v t="$END" 'BEGIN { printf "%.3f", a + t }')
   set_kv "end_ue1=$(v_serving 1)"; set_kv "end_ue2=$(v_serving 2)"
   set_kv "xapp_alive=$(kill -0 "$XAPP_PID" 2>/dev/null && echo yes || echo no)"
+  # CPU time (user + system) of the xApp until here; fields 14, 15 of /proc/<pid>/stat (proc(5)), in clock ticks
+  set_kv "xapp_cpu_s=$(awk -v hz="$(getconf CLK_TCK)" '{ printf "%.1f", ($14 + $15) / hz }' "/proc/$XAPP_PID/stat" 2>/dev/null)"
   m_wait_traffic
   cam_load off
   for ((x = 0; x < 15; x++)); do kill -0 "$CORE_PID" 2>/dev/null || break; sleep 1; done

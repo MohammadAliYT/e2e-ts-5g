@@ -39,6 +39,7 @@ add_executable(e2e_ctrl
   output/csv.c
   output/csv_row.c
   output/state_csv.c
+  output/raw_csv.c
   )
 
 # lets every module include "config.h", "e2/nodes.h", ... from this folder

@@ -9,6 +9,7 @@
 
 #include "act/act.h"
 #include "config.h"
+#include "output/raw_csv.h"
 #include "decide/decide.h"
 #include "output/csv.h"
 #include "output/state_csv.h"
@@ -59,6 +60,7 @@ static void close_window(int64_t t_s)
 
   csv_flush();
   state_csv_flush();
+  raw_flush();
 
   /* Act without the lock: a handover CONTROL blocks until the CU answers,
    * and the E2 report callbacks need the lock meanwhile */

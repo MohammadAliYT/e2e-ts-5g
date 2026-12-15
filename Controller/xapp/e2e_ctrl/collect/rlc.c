@@ -9,6 +9,7 @@
  * PDU bytes include RLC headers, retransmissions and status PDUs (as before). */
 #include "collect/rlc.h"
 
+#include "output/raw_csv.h"
 #include "state/ue_table.h"
 #include "util/time_now_us.h"
 
@@ -106,6 +107,7 @@ void collect_rlc(size_t di, sm_ag_if_rd_t const* rd)
   ue_table_lock();
   for (uint32_t i = 0; i < m->len; i++) {
     rlc_radio_bearer_stats_t const* rb = &m->rb[i];
+    raw_rlc(di, now, ts, rb);
     if (rb->rbid < 1 || rb->rbid >= MAX_RB)
       continue;
     ue_t* u = ue_table_get(di, (uint16_t)rb->rnti);

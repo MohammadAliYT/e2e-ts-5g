@@ -35,6 +35,7 @@
 #include "e2/subscribe_du.h"
 #include "loop/tick.h"
 #include "output/csv.h"
+#include "output/raw_csv.h"
 #include "output/state_csv.h"
 #include "state/ue_table.h"
 #include "xApp/e42_xapp_api.h"
@@ -44,6 +45,7 @@ int main(int argc, char* argv[])
   fr_args_t args = init_fr_args(argc, argv);
   csv_open();
   state_csv_open();
+  raw_open(); /* only with $E2E_RAW_DIR */
   decide_init(); /* stops here if a decide setting is not valid */
 
   init_xapp_api(&args);
@@ -96,6 +98,7 @@ int main(int argc, char* argv[])
   unsubscribe_cu(&cu_subs);
   for (size_t di = 0; di < ran.n_du; di++)
     unsubscribe_du(&du_subs[di]);
+  raw_close(); /* after the reports stop */
   free_e2_node_arr_xapp(&nodes);
 
   while (try_stop_xapp_api() == false)

@@ -47,6 +47,9 @@ enum { MAX_DU = 4, MAX_UE = 32 };
 /* CSV output: path from this environment variable, else e2e_ctrl_<date>_<time>.csv */
 #define CSV_PATH_ENV "E2E_CSV"
 
+/* Raw MAC and RLC reports (each 10 ms) into this folder; not set = off (output/raw_csv.h) */
+#define RAW_DIR_ENV "E2E_RAW_DIR"
+
 /* ---- phase 2: state ---- */
 /* Medians use the last MED_WINDOWS windows (1 s each) */
 #define MED_WINDOWS 5
