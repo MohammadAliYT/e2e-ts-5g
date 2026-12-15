@@ -1,6 +1,6 @@
 # Phase 6: joint RAN and core controller (design note)
 
-Status: 13 Dec 2026. The four pilots passed (section 7), the joint runner works in all five modes (section 8), the echo rule passed its first lab run (section 3.4), and the joint control loop passed tests 1 to 5 in the lab with the new rules (sections 3.5 to 3.7, results in section 4): test 5 three times, the others once. The joint code is in its own folder `Joint/ctrl`, and `Core/ctrl` is the version of git c714a6c. Tests 6 to 10 have no lab run yet. "(Ali)" = decided by Ali on 12 Dec or, with the date, on 13 Dec. "(proposal)" = needs a decision from Ali. "Hypothesis" = not verified; the check is named.
+Status: 15 Dec 2026. The batch of 14 and 15 Dec is done (section 5.1): tests 6 to 10 with 5 valid runs in each mode, and runs of `joint-new` with one rule off. State of 13 Dec: the four pilots passed (section 7), the joint runner works in all five modes (section 8), the echo rule passed its first lab run (section 3.4), and the joint control loop passed tests 1 to 5 in the lab with the new rules (sections 3.5 to 3.7, results in section 4): test 5 three times, the others once. The joint code is in its own folder `Joint/ctrl`, and `Core/ctrl` is the version of git c714a6c. Tests 6 to 10 had no lab run yet. "(Ali)" = decided by Ali on 12 Dec or, with the date, on 13 Dec. "(proposal)" = needs a decision from Ali. "Hypothesis" = not verified; the check is named.
 
 Abbreviations: AF = application function, AMF = access and mobility management function, BLER = block error rate, CU = central unit, DL = downlink, DN = data network, DU = distributed unit, GTP-U = GPRS tunnelling protocol, user plane, KPI = key performance indicator, MCS = modulation and coding scheme, ML = machine learning, N3 = link between the RAN and a UPF, N6 = link between a PSA and the DN, N9 = link between two UPFs, NEF = network exposure function, PCF = policy control function, PRB = physical resource block, PSA = PDU session anchor, RAN = radio access network, RIC = RAN intelligent controller, RL = reinforcement learning, RSRP = reference signal received power, rt = real-time factor of the RFsim hub, SMF = session management function, SNR = signal-to-noise ratio, TI = traffic influence, UDR = unified data repository, UE = user equipment, UL = uplink, ULCL = uplink classifier, UPF = user plane function, xApp = application on the RIC.
 
@@ -358,7 +358,7 @@ One run shows that the moves are correct. It does not give the KPIs of a mode.
 | 3 | Core controller alone, `c1-delay` and `c1-mild`: passed |
 | 4 | Core controller alone, `c2-central-full`: passed |
 | 5 | Both controllers: passed in P1 (12 Dec: handover 44 s, PSA change 83 s, return 131 s), failed on 13 Dec 16:20 (the first PSA change comes before the handover), passed at 16:49 with the echo rule |
-| 6 to 10 | not done. P2 shows one part of test 6: a handover keeps the PSA |
+| 6 to 10 | batch of 14 and 15 Dec, all modes, 5 valid runs each: section 5.1 |
 
 First comparison of the modes, `radio-then-core`, 13 Dec, one valid run each, UE1 with 4 Mbit/s:
 
@@ -386,6 +386,67 @@ KPIs:
 - Both: share of the seconds in which both UEs meet their target; connection kept; handovers, PSA changes, wrong moves, moves back and forth; reaction time from the event to the confirmed move.
 
 A3 setting in all modes: `A3_MODE=report` with `A3_MARGIN=60` (Ali, 13 Dec). With `A3_MODE=none` the UE reports no neighbour cell, so the logs would have no neighbour RSRP. With `report` and the default margin the CU makes a handover by itself if the other cell is 8 dB stronger. With 60 dB it does not (P4). Two other cases stay: the CU still makes a handover if the serving RSRP is below -120 dBm, or on an A3 report if no RIC subscription exists (`rrc_gNB_a3_report_only.c`). Check J2 of the runner finds each handover that the CU made by itself.
+
+### 5.1 Batch of 14 and 15 Dec
+
+`Joint/exp/batch.sh`, 14 Dec 17:08 to 15 Dec 07:32. One code version for all runs: git 9fbdb3a, `UE_FIX=1`, CU with the SRB1 limit of 100 ms. Rows of `results/joint/summary.csv` from 14 Dec 17:08.
+
+- Part 1: tests 6 to 9 in all six modes, test 10 in the modes `ran`, `both`, `joint` and `joint-new` (in `none` and `core` UE2 stays on DU2, see the timeline). 5 rounds.
+- Part 2: `joint-new` with one rule off (`E2E_<rule>=off`), timelines `radio-then-core` and `joint-story`. 5 rounds.
+
+Validity: 235 runs, 210 valid. Part 1: 140 of 154 valid, and each test has 5 valid runs in each mode. Causes of the invalid runs: no neighbour cell in the report at the start 11, V14 10, rt below 0.98 3 (0.956 to 0.973), V12 1 (a delay of the run before was still on PSA-A). The batch repeated each invalid run. No valid run has the mark J6 or J7.
+
+**Both UEs good** (%, median of 5 valid runs, lowest and highest run in brackets):
+
+| Test | `none` | `ran` | `core` | `both` | `joint` | `joint-new` |
+|---|---|---|---|---|---|---|
+| 6 core, then radio | 49.0 | 56.1 | 80.3 | 94.3 (92.4–96.2) | 94.9 (93.6–96.2) | 95.5 (94.3–96.2) |
+| 7 both at once | 45.7 | 45.7 | 82.7 | 96.9 (92.9–97.6) | 95.3 (92.1–96.1) | 96.1 (92.9–96.9) |
+| 8 core during a handover | 63.0 | 61.4 | 97.6 (72.4–97.6) | 96.9 (94.5–97.6) | 95.3 (93.7–96.9) | 96.1 (95.3–98.4) |
+| 9 UE1 walks, PSA-A full | 76.1 (20.5–76.1) | 75.0 (19.9–75.0) | 97.7 (63.1–97.7) | 95.5 (60.2–96.0) | 96.0 (83.0–97.2) | 95.5 (95.5–97.7) |
+| 10 cell and PSA-A full | – | 68.5 (68.0–71.8) | – | 87.8 (84.0–91.7) | 89.5 (81.8–94.5) | 90.1 (83.4–95.6) |
+
+**Runs with wrong moves** (of 5 valid runs):
+
+| Test | `core` | `both` | `joint` | `joint-new` |
+|---|---|---|---|---|
+| 9: UE2 moves because of a problem of UE1 | 1 (6 PSA changes) | 2 (1 handover and 6 PSA changes in each) | 1 (1 handover, then the link of UE2 is lost) | 0 |
+| 10: PSA changes of UE2, the problem is in the cell | – | 4 (4 to 6 PSA changes) | 0 | 0 |
+| 8: 4 PSA changes in place of 2 | 1 | 1 | 0 | 0 |
+
+Cause in test 9, mode `both` (`t9-walk-psa-full-both-20261214-202243`): UE1 came to DU2 at 44.8 s. At 45.8 s the RAN controller moved UE2 to DU1, which is 5 dB weaker for UE2 (degradation rule). Then each UE was near the cell of the other, and the UL SNR of both UEs stayed at 10 to 13 dB until 100 s. C1 saw the delay of the radio as a delay of the core: UE2 changed to PSA-B and back 3 times. In the joint modes UE2 stayed on DU2 with a UL SNR of about 33 dB. In mode `joint` the same wrong handover came in 1 of 5 runs (`t9-walk-psa-full-joint-20261215-020141`: handover at 47.1 s, link lost at 64.1 s, re-establishment at DU2). `joint-new` has the rule against it (`E2E_SHARE_DU`).
+
+Checks that the timeline files ask for:
+
+- Test 8: the N9 step (32.5 s) must lie between 1 s before the handover command and its confirmation. True in 18 of 20 runs of the modes with handovers. Not true in 2 runs of `joint` (handover at 33.7 and 33.8 s): these runs show two separate problems, not test 8. They stay in the table.
+- Test 9: UE2 UL on time from 45 to 80 s against 20 to 30 s. `joint-new`: 88 to 97 % against 90 to 97 %, in all 5 runs. Lower in 1 run of `joint` (42 %), 2 runs of `both` (43 % and 3 %) and 1 run of `core` (41 %). `none` and `ran`: 0 % in all runs, because UE2 also uses the full PSA-A and no controller moves UE1.
+- Test 10: PRB use in the UL of DU1 from 50 to 95 s, median per run: 74 to 80 %. One run of `ran` had 74 %, below the limit of 75 %. UE1 loss in the whole run: 23.4 % in `ran` (no PSA change), 0.7 to 2.0 % in the modes with a PSA change. No return of UE1 before 95 s and no handover after 30 s.
+
+Lost links in the valid runs of part 1: test 9 `none` 1, `ran` 1, `joint` 1 (above). Test 10 `joint-new` 1 (`t10-cell-and-psa-full-joint-new-20261215-003200`): UE2 lost its link at 19.77 s, the time of the step at 20 s. No controller had sent a command. UE2 started a re-establishment at DU1. Thus the cause is the step of the timeline (DU1 5 dB stronger and DU2 5 dB weaker at once), not a rule.
+
+Result:
+
+1. The medians of `both`, `joint` and `joint-new` are within 2 points in tests 6 to 10. The value of the joint control is in the bad runs: `joint-new` made no wrong move in 25 valid runs. The separate controllers moved UE2 because of a problem of UE1 in tests 9 and 10.
+2. Test 8: the core controller alone is as good as the joint modes. UE2 does not need the handover in this test.
+3. Tests 6 and 7: only `joint-new` moved UE2 back to DU2 (5 of 5 runs each). The other modes block DU2 for 300 s.
+
+**`joint-new` with one rule off** (part 2, 5 valid runs each, both UEs good, median and range):
+
+| Rule off | `joint-story` | `radio-then-core` | Effect |
+|---|---|---|---|
+| none | 91.2 (90.1–94.7) | 93.4 (89.8–94.9) | reference |
+| `E2E_SHARE_DU` | 69.6 (38.0–93.0) | 93.4 (89.8–94.9) | `joint-story`: UE2 makes 1 to 4 handovers (2 with the rule), 1 run with 2 lost links of UE2 |
+| `E2E_EARLY_HO` | 91.2 (88.9–91.8) | 88.3 (86.9–90.5) | `radio-then-core`: 5 points lower |
+| `E2E_FAST_PSA` | 91.2 (90.6–92.4) | 93.4 (92.7–95.6) | `joint-story`: longest outage of UE2 2190 ms (median) against 570 ms |
+| `E2E_NOISE_BLOCK` | 93.0 (91.8–96.5) | 93.4 (89.1–95.6) | `joint-story`: UE2 stays on DU1 to the end (5 of 5). With the rule it goes back to DU2 at 141 s. The KPI does not change, because DU1 is also good for UE2. In `radio-then-core` the noise does not end, so no effect is possible |
+| `E2E_ECHO_RETURN` | 93.6 (92.4–94.2) | 92.7 (90.5–95.6) | return of UE2 to PSA-A at 150 to 158 s against 152 to 154 s (`joint-story`), 131 to 136 s against 131 to 134 s (`radio-then-core`). No effect measured: the probe gives the same time |
+| `E2E_RADIO_C3` | 93.0 (90.6–93.6) | 93.4 (89.8–96.4) | no effect. The rule acted in 2 of 43 `joint-new` runs of `joint-story` since 13 Dec, and in no run of `radio-then-core`. Its check is the replay of section 3.7 (0 PSA changes in place of 6) |
+
+Limits:
+
+- 5 runs per mode. The difference between two runs of the same mode is often larger than the difference between the joint modes and `both`.
+- Part 2 has two timelines only. A rule without effect there can have an effect in other cases.
+- A sudden step of 5 dB can break the link before a rule can act (test 10, 1 run; test 2, first version).
 
 ## 6. Logging, also for ML
 
@@ -468,8 +529,8 @@ P3: the rise is 10 ms and not 20 ms because the delay filter matches destination
 2. Done: pilots P1 to P4.
 3. Done: joint runner and logging, with the data dictionary, one run in each of the five modes.
 4. Done: copy of the radio rules, echo rule, joint control loop (sections 3.4, 3.5).
-5. Joint controller: one pilot run of each test. Done: tests 1 to 5. Next: tests 6 to 10 (timelines not written).
-6. Comparison batch (`Joint/exp/batch.sh`), first with tests 1 to 5 in six modes. Runs of mode `joint-new` before 13 Dec 19:50 have the rules of section 3.6 only and must not be averaged with the later ones. Random timelines for the ML data.
+5. Done: joint controller, one pilot run of each test (tests 6 to 10: 14 Dec).
+6. Comparison batch (`Joint/exp/batch.sh`). Done: tests 6 to 10 and the runs with one rule off (14 and 15 Dec, section 5.1). The batch of tests 1 to 5 (13 and 14 Dec) is not in this note yet. Runs of mode `joint-new` before 13 Dec 19:50 have the rules of section 3.6 only and must not be averaged with the later ones. Random timelines for the ML data.
 7. Study of the logs, then the choice of the ML model.
 
 ## 10. Open decisions (Ali)
@@ -479,6 +540,8 @@ P3: the rise is 10 ms and not 20 ms because the delay filter matches destination
 3. Number of random timelines for the ML data (section 6.4).
 4. How to present the echo rate in the thesis (section 11).
 5. The new rules of sections 3.6 and 3.7: on by default in mode `joint` after a good lab run, or not.
+6. `E2E_ECHO_RETURN`: keep it or remove it. No benefit measured in section 5.1.
+7. `E2E_RADIO_C3`: a lab test with a new timeline, or a safety rule with the replay of section 3.7 as its check.
 
 ## 11. Relation to the standards
 
