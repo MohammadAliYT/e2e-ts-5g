@@ -1,0 +1,9 @@
+# ml-r10: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#   135 s  load   UE1 +4 Mbit/s
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 10
+135 cam-load 4
+155 cam-load off
+173 end

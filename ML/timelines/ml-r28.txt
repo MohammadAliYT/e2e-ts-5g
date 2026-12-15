@@ -1,0 +1,22 @@
+# ml-r28: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#    70 s  rate   PSA-A 1 Mbit/s
+#    87 s  noise  du1 -58 to -48 dBFS, 1 dB per 1s
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 10
+70 rate a 1
+87 noise du1 -58
+88 noise du1 -57
+89 noise du1 -56
+90 noise du1 -55
+91 noise du1 -54
+92 noise du1 -53
+93 noise du1 -52
+94 noise du1 -51
+95 noise du1 -50
+96 noise du1 -49
+97 noise du1 -48
+100 rate a off
+135 noise du1 -75
+160 end

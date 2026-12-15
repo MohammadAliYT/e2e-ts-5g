@@ -12,6 +12,45 @@ Names: as in the phase 6 note. UE1 = upload, UE2 = small packets with a deadline
 2. An ML model gives advice to the controller. The advice can make a move earlier. It does not replace the rules. (Proposal, decision 1 in section 9.)
 3. We measure if the advice is better than `joint-new` alone. A result "no gain" is also a valid result for the thesis.
 
+### 1.1 How the model is used (plain example)
+
+The model is a short forecast. Each second it answers two questions for each UE:
+
+1. Is this UE bad in the next 1 to 3 s?
+2. If yes, is the cause the radio or the core?
+
+The rules still make the moves. The forecast only lets a rule move earlier, or tells the rules which side to repair first. The rules still select the target (the DU or the PSA).
+
+**Why a forecast helps.** The rules wait until they are sure. For example, a handover because of degradation needs the condition in 2 windows in a row (`DEG_WINDOWS_DEFAULT 2`, `Controller/xapp/e2e_ctrl/config.h`, copied in `Joint/ctrl/joint_rules/radio.py`). This wait causes most of the bad seconds of `joint-new` (105 of 220, section 4).
+
+Example: a worker with a phone (UE2) walks away from the cell of DU1.
+
+| Second | What happens | Rules now | Rules with the forecast |
+|---|---|---|---|
+| 10 | In the 10 ms values, the SNR starts to fall and the radio repeats more blocks. The mean of the second is still good | no action | forecast: UE2 is bad in about 2 s, cause radio |
+| 11 | The values of the second are bad. UE2 misses deadlines | count 1 of 2, wait | the rule sees the bad value, the forecast agrees: handover now |
+| 12 | still bad | count 2 of 2: handover | UE2 is already on DU2 |
+| 13 | good again | good again | good |
+
+Thus the forecast can save about one bad second per event.
+
+**The cause.** Late packets of UE2 can come from the radio or from the core. If the forecast says "radio", the controller makes the handover and does not change the PSA (that PSA change would be a wrong move). If the forecast says "core", the controller changes the PSA at once and does not wait for the radio rule.
+
+**How the model learns.**
+
+1. Collect: many random timelines in the lab. Each second we save what the controller sees: 10 ms radio values, echo times, queues.
+2. Make a table: one row per UE and second. Inputs = what the controller saw at second t. Answers, known after the run: was the UE bad at second t+1 to t+3 (packet logs of UE2, counters of UE1), and which event was active (`labels.csv`).
+3. Train: the model finds the patterns that come before a bad second. Example of such a pattern: "the SNR falls by 3 dB in 0.3 s and the retransmissions increase; 2 s later the UE is bad".
+4. Use: in the lab, the controller asks the model each second, then the rules continue as before.
+
+**How we check it.**
+
+1. Offline: we run the model on recorded runs that it did not see in training. Does it warn before the rules move? How many warnings are wrong?
+2. Shadow mode in the lab: the model runs and writes its forecast to the log, but it changes no decision.
+3. Live: mode `joint-ml` against `joint-new` on the same timelines. We count the bad seconds after an event, the time to the move, and the wrong moves.
+
+If the forecast is not earlier than the rules, ML gives no gain.
+
 ## 2. Work in four steps (Ali, 15 Dec)
 
 | Step | Work | Result |
@@ -135,6 +174,7 @@ The joint controller (`Joint/ctrl/`) uses only the Python standard library. `rad
 3. Design of the timeline generator: event types, ranges of the sizes, minimum time between events.
 4. How the model runs in the controller: exported code (standard library only) or a library.
 5. Core values each 100 ms (gap 4 of section 3): an A/B lab test first, or not.
+6. Shadow mode (section 1.1) as a necessary step before the live test of `joint-ml`, or not.
 
 ## 10. Sources
 

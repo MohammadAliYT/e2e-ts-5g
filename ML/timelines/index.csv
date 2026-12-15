@@ -1,0 +1,63 @@
+timeline,type,start_s,end_s,values
+ml-r01,noise,95,150,"du1 -56 to -50 dBFS, 1 dB per 2s"
+ml-r01,rate,105,139,PSA-A 2 Mbit/s
+ml-r02,noise,35,66,"du2 -56 to -48 dBFS, 1 dB per 1s"
+ml-r03,jump,90,90,ue2 du2->du1
+ml-r03,fault,118,143,PSA-A 100 % loss
+ml-r04,rate,70,90,PSA-A 2 Mbit/s
+ml-r04,walk,71,101,ue1 du1->du2 step 5s to 8dB
+ml-r05,fault,121,141,PSA-A 100 % loss
+ml-r05,jump,52,88,ue2 du2->du1 and back
+ml-r05,n9,25,69,PSA-A +5 ms
+ml-r06,fault,65,92,PSA-A 100 % loss
+ml-r06,jump,41,41,ue1 du1->du2
+ml-r07,fault,49,70,PSA-A 100 % loss
+ml-r07,load,99,140,UE1 +4 Mbit/s
+ml-r07,n9,97,125,PSA-A +10 ms
+ml-r08,walk,43,114,ue2 du2->du1 step 5s to 8dB and back
+ml-r08,walk,31,125,ue1 du1->du2 step 5s to 10dB and back
+ml-r08,rate,41,71,PSA-A 2 Mbit/s
+ml-r09,noise,74,97,"du2 -56 to -52 dBFS, 1 dB per 1s"
+ml-r09,rate,114,140,PSA-A 2 Mbit/s
+ml-r09,cut,96,121,PSA-B N9 cut
+ml-r10,load,135,155,UE1 +4 Mbit/s
+ml-r11,noise,81,106,"du1 -57 to -48 dBFS, 1 dB per 1s"
+ml-r11,noise,53,90,"du2 -58 to -52 dBFS, 1 dB per 1s"
+ml-r12,jump,135,159,ue1 du1->du2 and back
+ml-r12,cut,28,57,PSA-B N9 cut
+ml-r13,load,115,164,UE1 +8 Mbit/s
+ml-r13,rate,74,109,PSA-A 2 Mbit/s
+ml-r14,noise,64,110,"du1 -57 to -48 dBFS, 1 dB per 2s"
+ml-r14,cut,51,80,PSA-B N9 cut
+ml-r15,rate,127,147,PSA-A 1 Mbit/s
+ml-r15,noise,22,76,"du1 -58 to -48 dBFS, 1 dB per 2s"
+ml-r16,load,40,68,UE1 +4 Mbit/s
+ml-r16,load,82,107,UE1 +8 Mbit/s
+ml-r17,n9,55,81,PSA-B +5 ms
+ml-r17,walk,37,58,ue1 du1->du2 step 3s to 10dB
+ml-r17,rate,54,86,PSA-A 1 Mbit/s
+ml-r18,jump,101,127,ue2 du2->du1 and back
+ml-r18,n9,62,83,PSA-A +5 ms
+ml-r19,fault,64,78,PSA-A 100 % loss
+ml-r19,cut,133,153,PSA-B N9 cut
+ml-r20,noise,93,145,"du2 -57 to -48 dBFS, 1 dB per 2s"
+ml-r20,cut,124,150,PSA-B N9 cut
+ml-r21,n9,41,65,PSA-B +5 ms
+ml-r21,rate,33,64,PSA-A 2 Mbit/s
+ml-r22,walk,49,146,ue1 du1->du2 step 5s to 12dB and back
+ml-r22,rate,30,71,PSA-A 2 Mbit/s
+ml-r22,load,47,87,UE1 +4 Mbit/s
+ml-r23,walk,141,159,ue2 du2->du1 step 3s to 10dB
+ml-r24,n9,108,149,PSA-A +5 ms
+ml-r25,walk,56,149,ue2 du2->du1 step 4s to 12dB and back
+ml-r25,n9,103,132,PSA-A +5 ms
+ml-r26,noise,52,93,"du2 -56 to -48 dBFS, 1 dB per 2s"
+ml-r26,n9,56,87,PSA-A +10 ms
+ml-r27,walk,50,85,ue2 du2->du1 step 5s to 10dB
+ml-r27,noise,82,112,"du1 -57 to -52 dBFS, 1 dB per 1s"
+ml-r28,noise,87,135,"du1 -58 to -48 dBFS, 1 dB per 1s"
+ml-r28,rate,70,100,PSA-A 1 Mbit/s
+ml-r29,n9,91,126,PSA-A +5 ms
+ml-r29,fault,79,103,PSA-A 100 % loss
+ml-r30,walk,24,74,ue1 du1->du2 step 5s to 15dB
+ml-r30,walk,41,121,ue2 du2->du1 step 3s to 12dB and back

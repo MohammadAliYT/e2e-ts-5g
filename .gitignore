@@ -16,3 +16,8 @@ CLAUDE.md
 /.claude/settings.json
 __pycache__/
 *.pyc
+# ML: virtual environment and generated tables
+/ML/.venv/
+/ML/data/
+# ML: copies of the ML timelines (ML/timelines/batch.sh copies them before a batch)
+/Joint/exp/scenarios/ml-*.txt

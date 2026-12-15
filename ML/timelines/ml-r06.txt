@@ -1,0 +1,12 @@
+# ml-r06: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#    41 s  jump   ue1 du1->du2
+#    65 s  fault  PSA-A 100 % loss
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 5
+41 loss ue1 du1 5
+41 loss ue1 du2 0
+65 fault a on
+92 fault a off
+185 end

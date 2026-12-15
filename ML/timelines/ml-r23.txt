@@ -1,0 +1,14 @@
+# ml-r23: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#   141 s  walk   ue2 du2->du1 step 3s to 10dB
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 5
+141 loss ue2 du1 3
+144 loss ue2 du1 0
+147 loss ue2 du2 2
+150 loss ue2 du2 4
+153 loss ue2 du2 6
+156 loss ue2 du2 8
+159 loss ue2 du2 10
+177 end

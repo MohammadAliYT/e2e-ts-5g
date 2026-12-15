@@ -1,0 +1,23 @@
+# ml-r27: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#    50 s  walk   ue2 du2->du1 step 5s to 10dB
+#    82 s  noise  du1 -57 to -52 dBFS, 1 dB per 1s
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 10
+50 loss ue2 du1 6
+55 loss ue2 du1 3
+60 loss ue2 du1 0
+65 loss ue2 du2 2
+70 loss ue2 du2 4
+75 loss ue2 du2 6
+80 loss ue2 du2 8
+82 noise du1 -57
+83 noise du1 -56
+84 noise du1 -55
+85 loss ue2 du2 10
+85 noise du1 -54
+86 noise du1 -53
+87 noise du1 -52
+112 noise du1 -75
+156 end

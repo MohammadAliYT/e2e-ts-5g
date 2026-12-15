@@ -1,0 +1,21 @@
+# ml-r20: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#    93 s  noise  du2 -57 to -48 dBFS, 1 dB per 2s
+#   124 s  cut    PSA-B N9 cut
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 5
+93 noise du2 -57
+95 noise du2 -56
+97 noise du2 -55
+99 noise du2 -54
+101 noise du2 -53
+103 noise du2 -52
+105 noise du2 -51
+107 noise du2 -50
+109 noise du2 -49
+111 noise du2 -48
+124 n9 b cut
+145 noise du2 -75
+150 n9 b 0
+181 end

@@ -1,0 +1,31 @@
+# ml-r22: random timeline for the ML runs (ML/timelines/gen.py, seed 1215). Not one of the tests 1 to 10.
+# Episodes (start s, type, values):
+#    30 s  rate   PSA-A 2 Mbit/s
+#    47 s  load   UE1 +4 Mbit/s
+#    49 s  walk   ue1 du1->du2 step 5s to 12dB and back
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 5
+30 rate a 2
+47 cam-load 4
+49 loss ue1 du2 6
+54 loss ue1 du2 3
+59 loss ue1 du2 0
+64 loss ue1 du1 2
+69 loss ue1 du1 4
+71 rate a off
+74 loss ue1 du1 6
+79 loss ue1 du1 8
+84 loss ue1 du1 10
+87 cam-load off
+89 loss ue1 du1 12
+106 loss ue1 du1 10
+111 loss ue1 du1 8
+116 loss ue1 du1 6
+121 loss ue1 du1 4
+126 loss ue1 du1 2
+131 loss ue1 du1 0
+136 loss ue1 du2 3
+141 loss ue1 du2 6
+146 loss ue1 du2 10
+168 end
