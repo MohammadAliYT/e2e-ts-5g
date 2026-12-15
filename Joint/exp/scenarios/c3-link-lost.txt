@@ -1,0 +1,17 @@
+# Lab test of E2E_RADIO_C3 with LOST_S = 1 s (notes/phase6-joint-controller.md section 5.1, fix of 15 Dec). Mode joint-new.
+# UE2 loses its radio link at once while it uses PSA-A: 40 dB on both of its links (a link degrades at about 25 dB,
+# header of tools/scenarios/s1.txt). The core stays good, so a PSA change is always wrong here.
+# 40 s: both links of UE2 at 40 dB until the end. The DU keeps UE2 for about 35 s (UL failure timer, OAI
+#   gNB_scheduler_primitives.c), so its rows go on with the last SNR and 0 UL Mbit/s.
+# First version (15 Dec 10:53, 5 runs): the links came back at 60 s. UE2 connected again at 60.2 s and rt fell to 0.90 in
+#   each run (58 to 68 s). C3 moved UE2 1.5 to 2.3 s after the loss in each run, with LOST_S = 1 s only.
+# Expected (joint-new): no PSA change of UE2. decisions.csv has "C3 met, but no UL data of UE2" from about 42 s.
+#   Replay with the code before the fixes (git bc9fee9): C3 moves UE2 about 2 s after the loss. If the old code does
+#   not move either, the run did not create the case.
+# A lost link is a result here, not an invalid run.
+# Wrong: a PSA change of UE2 while it has no link, or a handover of UE1.
+init loss ue1 du2 10
+init loss ue2 du1 5
+40 loss ue2 du1 40
+40 loss ue2 du2 40
+70 end

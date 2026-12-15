@@ -39,17 +39,23 @@ n9_add() {
 n9_set() {
   local d=$1
   [[ $d =~ ^[0-9]+$ ]] || { echo "N9 delay: '$d' is not a whole number of ms"; return 1; }
-  n9_del
+  n9_del || return 1
   ((d == 0)) || n9_add "$d" a
 }
-# n9_del: remove the root qdisc on all ends of both PSAs (the device gets its default qdisc again); no error if none is set
+# n9_del: remove the root qdisc on all ends of both PSAs (the device gets its default qdisc again); no error if none is set.
+# Each end is checked after the removal and tried a second time: on 15 Dec one removal failed without a message and the delay
+# stayed on PSA-A (V12 of joint-story-joint-new-20261215-045725). Return 1 if a delay stays on an end.
 n9_del() {
-  local e ns dev
+  local e ns dev try rc=0
   for e in $N9_ENDS $N9_ENDS_B; do
     IFS=: read -r ns dev _ <<<"$e"
-    n9_has "$ns" "$dev" "prio 1" && ip netns exec "$ns" tc qdisc del dev "$dev" root
+    for try in 1 2; do
+      n9_has "$ns" "$dev" "prio 1" || break
+      ip netns exec "$ns" tc qdisc del dev "$dev" root || echo "N9 delay: tc del failed in $ns on $dev (try $try)"
+    done
+    n9_has "$ns" "$dev" "prio 1" && { echo "N9 delay: the delay stays in $ns on $dev"; rc=1; }
   done
-  return 0
+  return $rc
 }
 # n9_show: qdiscs with counters and filters of both ends of PSA-A (for the run folder), and of the PSA-B end if it has a delay
 n9_show() {

@@ -27,7 +27,9 @@ CMD_DEFAULT = "/tmp/e2e_ctrl.cmd"
 COLUMNS = ["t_unix", "t_ctrl", "cu_ue_id", "du", "s_on_du", "srv_rsrp_dbm", "nb_du", "nb_rsrp_dbm", "nb_age_ms", "n_reports",
            "ul_mcs_med", "ul_snr_med", "policy", "target_du", "cause", "rule", "reason", "blocked_by", "action", "sent",
            "ho_state", "noise_du1", "noise_du2"]     # noise: noise.py, only here
-LOST_S = 2      # s without a row of UE2 while UE1 has rows: the link of UE2 is lost
+LOST_S = 1      # s without a row of UE2 while UE1 has rows: the link of UE2 is lost. Not 2: C3 moves after 2 windows
+                # (c3_windows), and the last row before a sudden loss can still have a good UL SNR, so RADIO_C3 came 1 s late
+                # (joint-story-joint-new-20261215-062704, 15 Dec). 106 joint-new runs had no missing second of UE2 without a lost link
 
 
 class Pipe:
@@ -71,7 +73,7 @@ class Pipe:
 class Radio:
     def __init__(self, run, cfg, noise):
         self.cfg, self.noise = cfg, noise
-        self.ue2_snr, self.ue2_t = None, None      # UL SNR and second of the last row of UE2
+        self.ue2_snr, self.ue2_ul, self.ue2_t = None, None, None    # UL SNR, UL Mbit/s and second of the last row of UE2
         self.tail = radio_inputs.RadioTail(os.path.join(run, "ran.csv"), os.path.join(run, "ran_state.csv"))
         self.state, self.mem, self.stab = radio_inputs.RadioState(), {}, {}
         self.pipe = Pipe(os.environ.get("E2E_CMD") or CMD_DEFAULT)
@@ -97,7 +99,7 @@ class Radio:
             pend = {u: self._result(u, serving[u], t, done) for u in met}
             snap = radio_inputs.snapshot(sec, met, serving, pend)
             if "ue2" in met:
-                self.ue2_snr, self.ue2_t = met["ue2"]["ul_snr_raw"], sec
+                self.ue2_snr, self.ue2_ul, self.ue2_t = met["ue2"]["ul_snr_raw"], met["ue2"]["ul_mbps_raw"], sec
             share = share_du.margins(snap, self.cfg) if self.cfg["share_du"] == "on" else None
             self.sec = sec
             for m in self.mem.values():
@@ -114,6 +116,10 @@ class Radio:
         """Text if the radio of UE2 can be the cause of missing packets, else "". Without rows of the xApp at all: ""."""
         if self.ue2_t is not None and self.sec - self.ue2_t >= LOST_S:
             return f"no radio link of UE2 for {self.sec - self.ue2_t} s"
+        # UE2 sends one packet each 10 ms, so a window without UL data means a lost uplink. Its SNR can stay at the last
+        # good value (radio_inputs.py ul_snr_raw). Lab test c3-link-lost of 15 Dec: 0 UL Mbit/s at each wrong C3 move.
+        if self.ue2_ul == 0:
+            return "no UL data of UE2 in the last second"
         if self.ue2_snr is not None and self.ue2_snr < self.cfg["deg_ul_snr_db"]:
             return f"last UL SNR of UE2 {self.ue2_snr:.1f} dB"
         return ""
