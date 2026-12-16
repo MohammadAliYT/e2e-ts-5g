@@ -61,3 +61,5 @@ ml-r29,n9,91,126,PSA-A +5 ms
 ml-r29,fault,79,103,PSA-A 100 % loss
 ml-r30,walk,24,74,ue1 du1->du2 step 5s to 15dB
 ml-r30,walk,41,121,ue2 du2->du1 step 3s to 12dB and back
+ml-r11b,noise,53,90,"du2 -58 to -52 dBFS, 1 dB per 1s"
+ml-r11b,noise,81,106,"du1 -57 to -53 dBFS, 1 dB per 1s"

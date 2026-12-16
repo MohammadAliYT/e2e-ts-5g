@@ -27,6 +27,10 @@ Episodes can overlap in time. Limits (evidence in the README of this folder):
   - noise at a DU only while each UE link to that DU is at most 6 dB, or at its start value on a DU that the UE did not
     start on, and no path loss step on a link to that DU during the noise (t2-uplink-breaks: a lost link, then rt 0.90
     when the noise goes away)
+  - highest noise + path loss of each such link <= -48 (NOISE_LOSS_MAX): the uplink SNR falls 1 dB for each dB of
+    noise and of path loss (tools/rfsim-hub/rfsim-hub.cpp: gain_lin, noise added after the sum). t2-uplink-breaks:
+    -48 dBFS at 0 dB, UL SNR 6.6 dB, the link holds. ml-r11 (15 Dec): UE2 at 5 dB, -50 dBFS, UL SNR 5.2 dB, the link
+    stops; rt 0.90 and 0.91 in joint-new. Fixed timeline: ml-r11b
 """
 import argparse
 import csv
@@ -42,6 +46,7 @@ CAL_S = 20
 LAST_GAP_S = 10
 MAX_LOSS_DB = 15
 NOISE_OK_DB = 6
+NOISE_LOSS_MAX = -48     # highest noise dBFS + path loss dB on a link that can serve the UE
 HOME = {"ue1": "du1", "ue2": "du2"}          # start DU of each UE (INIT_DEFAULT of timeline.py)
 OTHER = {"du1": "du2", "du2": "du1"}
 TYPES = {"walk": 2, "jump": 1, "noise": 2, "n9": 2, "cut": 1, "rate": 1.5, "fault": 1, "load": 1}
@@ -91,7 +96,9 @@ def noise(rng, init):
     lo, hi, dt = rng.choice([-58, -57, -56]), rng.choice([-52, -50, -48]), rng.choice([1, 2])
     steps = [(i * dt, f"noise {du} {lv}") for i, lv in enumerate(range(lo, hi + 1))]
     steps.append((steps[-1][0] + rng.randint(15, 45), f"noise {du} -75"))
-    return Episode("noise", {du}, steps, f"{du} {lo} to {hi} dBFS, 1 dB per {dt}s")
+    ep = Episode("noise", {du}, steps, f"{du} {lo} to {hi} dBFS, 1 dB per {dt}s")
+    ep.hi = hi
+    return ep
 
 
 def n9(rng, init):
@@ -143,7 +150,8 @@ def noise_ok(init, placed):
         for ue in ("ue1", "ue2"):
             for t in range(int(a), int(b) + 1):
                 v = loss_at(init, steps, ue, du, t)
-                if not (v <= NOISE_OK_DB or (v == init.get((ue, du), 0.0) and HOME[ue] != du)):
+                serve = v <= min(NOISE_OK_DB, NOISE_LOSS_MAX - ep.hi)
+                if not (serve or (v == init.get((ue, du), 0.0) and HOME[ue] != du and v > NOISE_OK_DB)):
                     return False
     return True
 

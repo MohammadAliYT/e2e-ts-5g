@@ -1,0 +1,25 @@
+# ml-r11b: ml-r11 with the noise at DU1 up to -53 dBFS and not -48 (fix of 15 Dec, rule NOISE_LOSS_MAX of gen.py).
+# ml-r11 in joint-new (15 Dec, 3 runs): the rules moved UE2 to DU1 (5 dB path loss) at about 61 s, because of the noise
+#   at DU2. The noise at DU1 then went to -48 dBFS: UL SNR of UE2 5.2 dB at -50 dBFS, the link stopped at 89 s, rt 0.90
+#   and 0.91. At -53 dBFS the SNR was 7.5 dB, above the 6.6 dB of t2-uplink-breaks (-48 dBFS at 0 dB), where the link holds.
+# Episodes (start s, type, values):
+#    53 s  noise  du2 -58 to -52 dBFS, 1 dB per 1s
+#    81 s  noise  du1 -57 to -53 dBFS, 1 dB per 1s
+# There is no expected move: the runs give data for the model (notes/phase7-ml-controller.md section 5).
+init loss ue1 du2 10
+init loss ue2 du1 5
+53 noise du2 -58
+54 noise du2 -57
+55 noise du2 -56
+56 noise du2 -55
+57 noise du2 -54
+58 noise du2 -53
+59 noise du2 -52
+81 noise du1 -57
+82 noise du1 -56
+83 noise du1 -55
+84 noise du1 -54
+85 noise du1 -53
+90 noise du2 -75
+106 noise du1 -75
+158 end
