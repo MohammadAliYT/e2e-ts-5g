@@ -15,7 +15,7 @@ from joint_rules import core_rules                                           # n
 from test_decide import CFG, T, cam_metrics, rob_metrics, snap, stab         # noqa: E402
 
 CORE_RULES = dict(decide.RULES)
-JCFG = dict(CFG, echo_rule="on", echo_ms=2, echo_n=2, fast_psa="off", echo_return="off", c1_windows_no_echo=3, radio_c3="off", target_check="off")
+JCFG = dict(CFG, echo_rule="on", echo_ms=2, echo_n=2, fast_psa="off", echo_return="off", c1_windows_no_echo=3, radio_c3="off", target_check="off", ue1_c3="off")
 
 
 def run(s, mem, cfg):
@@ -175,6 +175,71 @@ class TargetCheck(unittest.TestCase):
     def test_way_back_is_not_checked(self):
         d = self.play([None, None], [0.1, 0.1], n=2, rob_serving="b", rob_m=dict(rob_metrics(), n=0), rob_stab=stab(cause="C1", last_move_t=T - 60))[0]
         self.assertEqual((d["action"], d["target"]), ("RETURN", "a"))
+
+
+class Ue1C3(unittest.TestCase):
+    """E2E_UE1_C3: UE1 leaves a PSA with 0 packets of UE1 and a lost echo (case ml-r19: N9 of PSA-B cut, UE1 on PSA-B)."""
+    LOST, GOOD = [None, None], [0.06, 0.05]
+    R19 = stab(cause="C2", last_move_t=T - 60, last_full_t={"a": T - 60})   # as ml-r19: no trial return (PSA-A full 60 s ago)
+
+    def play(self, got=0, ex=None, ey=None, on="on", n=2, serving="b", rob_serving="a", rob_n=100, cam_stab=None):
+        cfg, mem = dict(JCFG, ue1_c3=on), {"rob": decide.RuleMem(), "cam": decide.CamMem()}
+        core_rules.install(mem, cfg)
+        y = "a" if serving == "b" else "b"
+        out = []
+        for k in range(n):
+            cm = dict(cam_metrics(), **{f"pkts_{serving}": got, f"psa_{serving}": got})
+            s = snap(T + k, rob_serving=rob_serving, cam_serving=serving, rob_m=dict(rob_metrics(), n=rob_n), cam_m=cm,
+                     rob_stab=stab(cause="C1", last_move_t=T - 60) if rob_serving == "b" else None,
+                     cam_stab=cam_stab or self.R19)
+            s.points[serving].metrics.update(echo=self.LOST if ex is None else ex, echo_ref=0.05)
+            s.points[y].metrics.update(echo=self.GOOD if ey is None else ey, echo_ref=0.05)
+            out.append({d["flow"]: d for d in decide.run(s, mem, cfg)})
+        return out
+
+    def test_ml_r19_moves_after_two_windows(self):
+        out = self.play()
+        self.assertEqual(out[0]["cam"]["action"], "STAY")
+        d = out[1]["cam"]
+        self.assertEqual((d["action"], d["target"], d["rule"], d["block"]), ("RETURN", "a", "C3", "b"))
+        self.assertIn("0 packets of UE1 on PSA-B and echo of PSA-B lost/lost in 2 windows", d["reason"])
+
+    def test_one_lost_echo_counts(self):
+        """While the echoes of a PSA are lost, it gets one echo each 1.6 s: one or two echoes in the last 3 s."""
+        self.assertEqual(self.play(ex=[None])[1]["cam"]["action"], "RETURN")
+
+    def test_also_from_psa_a(self):
+        d = self.play(serving="a", rob_serving="b")[1]["cam"]
+        self.assertEqual((d["action"], d["target"], d["block"]), ("MOVE", "b", "a"))
+
+    def test_no_move(self):
+        for kw in (dict(on="off"), dict(got=400), dict(got=None), dict(ex=[0.06, None]), dict(ex=[]), dict(ey=self.LOST), dict(ey=[None])):
+            d = self.play(**kw)[1]["cam"]
+            self.assertEqual(d["action"], "STAY", kw)
+        self.assertIn("echo of PSA-A is lost too", self.play(ey=self.LOST)[1]["cam"]["reason"])
+
+    def test_count_restarts(self):
+        cfg, mem = dict(JCFG, ue1_c3="on"), {"rob": decide.RuleMem(), "cam": decide.CamMem()}
+        core_rules.install(mem, cfg)
+        acts = []
+        for k, got in enumerate((0, 400, 0, 0)):
+            cm = dict(cam_metrics(), pkts_b=got, psa_b=got)
+            s = snap(T + k, cam_serving="b", cam_m=cm, cam_stab=self.R19)
+            s.points["b"].metrics.update(echo=self.LOST, echo_ref=0.05)
+            s.points["a"].metrics.update(echo=self.GOOD, echo_ref=0.05)
+            acts.append(decide.run(s, mem, cfg)[1]["action"])
+        self.assertEqual(acts, ["STAY", "STAY", "STAY", "RETURN"])
+
+    def test_to_a_psa_with_a_full_mark(self):
+        d = self.play(cam_stab=stab(cause="C2", last_move_t=T - 60, last_full_t={"a": T - 30}, blocked_until={"a": T + 30}))[1]["cam"]
+        self.assertEqual(d["action"], "RETURN")
+        self.assertIn("full mark", d["reason"])
+
+    def test_ue2_first_on_the_same_psa(self):
+        out = self.play(rob_serving="b", rob_n=0)
+        self.assertEqual((out[1]["rob"]["action"], out[1]["rob"]["rule"]), ("RETURN", "C3"))
+        self.assertEqual(out[1]["cam"]["action"], "STAY")
+        self.assertIn("one move per window", out[1]["cam"]["reason"])
 
 
 class CoreNotChanged(unittest.TestCase):

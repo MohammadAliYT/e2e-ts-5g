@@ -12,7 +12,9 @@
 #             (E2E_POLICY=rules, else stay). joint: the joint controller decides the handovers and the PSA changes
 #             (Joint/ctrl/joint_ctrl.py); the xApp only carries out its handover commands. joint-new: the same with the
 #             new rules of 13 Dec (E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN, and from 20:00 on E2E_NOISE_BLOCK and
-#             E2E_RADIO_C3, from 21:00 on E2E_SHARE_DU; from 14 Dec 15:00 on E2E_TARGET_CHECK; Joint/ctrl/jconfig.py).
+#             E2E_RADIO_C3, from 21:00 on E2E_SHARE_DU; from 14 Dec 15:00 on E2E_TARGET_CHECK; from 16 Dec 13:00 on
+#             E2E_UE1_C3: replay of the 220 joint-new runs before it, same decisions in 218, the other 2 are ml-r19;
+#             Joint/ctrl/jconfig.py).
 #   RUNS      valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY more runs (default 2).
 #   CAM_RATE_MBIT   upload of UE1 (default 1; until 13 Dec 17:30 it was 4. With 4 the UL of UE2 is already weak before the first event)
 #   RATE_B_MBIT     rate limit of PSA-B during the whole run, or off (default 6, as the two-flow runs of phase 5)
@@ -180,7 +182,7 @@ run_one() { # <mode> <run number>; $run is set
   [[ $mode == ran || $mode == both ]] && decide=(E2E_DECIDE=1)
   [[ $mode == core || $mode == both ]] && policy=rules
   [[ $mode == joint* ]] && prog=$root/Joint/ctrl/joint_ctrl.py
-  [[ $mode == joint-new ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on)
+  [[ $mode == joint-new ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on E2E_UE1_C3=on)
 
   CU_BIN=$CU_BIN UE_BIN=$UE_BIN E2E_SRB1_REORDER_MS=$SRB1_LIMIT_MS pilot_lab b0 report "$hub_init"
   # /proc: the program that runs, not the one that was asked for

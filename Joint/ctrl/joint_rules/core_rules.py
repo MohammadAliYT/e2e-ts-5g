@@ -19,7 +19,15 @@ in the process of the joint controller.
   C1, C2, C3 with E2E_TARGET_CHECK=on (Ali, 14 Dec 2026): a check of PSA-B before a move to it (the "target check" of ADR-001 section 2.4).
       No move if its last echoes are all lost. C1 also: no move if PSA-B is not at least echo_ms faster than PSA-A. The move waits; the
       count of the rule goes on, so it comes at once when PSA-B gets better. Without echo data of PSA-B: as before.
-      Limit: the echo ends at the PSA. A cut or a queue on N6 behind PSA-B is not seen before the move."""
+      Limit: the echo ends at the PSA. A cut or a queue on N6 behind PSA-B is not seen before the move.
+  C3 of UE1 with E2E_UE1_C3=on (Ali, 16 Dec 2026): the core rules have C3 only for UE2 (Core/ctrl/decide/rules.py robot). C2 of
+      UE1 needs packets into the PSA (share_w_x), so a cut N9 (no packets reach the PSA) gives no C2 mark. Run
+      ml-r19-joint-new-20261216-022428: UE1 on PSA-B, N9 of PSA-B cut from 133 to 153 s, 0 packets of UE1 and the echo of PSA-B lost
+      the whole time, 100 % loss for 21 s, no move. Condition: in c3_windows windows in a row 0 packets of UE1 at the DN on its
+      PSA x and all echoes of x of the last echo_max_age_s lost (at least one). Both, because the echo ends at the PSA (a lost echo with packets of UE1 is
+      not a dead path for UE1) and 0 packets can also be the radio of UE1 (the echo does not use the radio). Action: to the other
+      PSA, x blocked for fail_block_s (as C3 of UE2). Also to a PSA with a full mark: a full PSA still passes packets. No move if
+      the echo of the other PSA is lost too. One move per window and UE2 first: decide.run (Core/ctrl/decide/__init__.py)."""
 import math
 from dataclasses import replace
 
@@ -70,6 +78,34 @@ def target_bad(snap, d, cfg):
     return f"PSA-B is not {cfg['echo_ms']:g} ms faster (echo of PSA-B {echo.text(b)} ms, of PSA-A {echo.text(a)} ms)"
 
 
+def _all_lost(v):
+    """True if there is an echo and none came back. v: the echoes of the last echo_max_age_s, at most echo_n (joint_ctrl.py).
+    Not len(v) >= echo_n: while its echoes are lost, echo_log.py waits TIMEOUT_S (0.8 s) for each PSA, so a PSA gets one echo
+    each 1.6 s and v has one or two echoes in turn (replay of ml-r19-joint-new-20261216-022428)."""
+    return bool(v) and all(x is None for x in v)
+
+
+def ue1_c3(snap, e, dead, cfg):
+    """C3 of UE1 (E2E_UE1_C3, header of this file). dead: memory of the rule. Returns a decision, or None: the core rules decide."""
+    x = e.serving
+    y, X = core._other(x), x.upper()
+    if dead["x"] != x:
+        dead.update(x=x, n=0)
+    got, ex = e.metrics.get(f"pkts_{x}"), snap.points[x].metrics.get("echo") or []
+    dead["n"] = dead["n"] + 1 if got == 0 and _all_lost(ex) else 0
+    if dead["n"] < cfg["c3_windows"]:
+        return None
+    why = f"0 packets of UE1 on PSA-{X} and echo of PSA-{X} {echo.text(ex)} in {dead['n']} windows"
+    ey = snap.points[y].metrics.get("echo") or []
+    if _all_lost(ey):
+        return core._stay("cam", f"C3 of UE1 met ({why}), but the echo of PSA-{y.upper()} is lost too: stay", "C3")
+    act, tgt = core._to(y)
+    blk = e.stability.blocked_until.get(y, 0.0)
+    note = f"; PSA-{y.upper()} has a full mark ({blk - snap.t:.0f} s), but it passes packets" if snap.t < blk else ""
+    return {"flow": "cam", "action": act, "target": tgt, "rule": "C3", "block": x,
+            "reason": f"{why}: PSA-{X} dead for UE1, to PSA-{y.upper()}, PSA-{X} blocked {cfg['fail_block_s']:.0f} s{note}"}
+
+
 def install(mem, cfg, ue2_bad=lambda: ""):
     """mem: flow -> rule memory of this run. The order of the flows in decide.run (UE2 first) gives c3_streak of this window.
     ue2_bad: text if the radio of UE2 is bad, else "" (handover.Radio.ue2_bad)."""
@@ -79,8 +115,14 @@ def install(mem, cfg, ue2_bad=lambda: ""):
             return core._stay("rob", f"C3 met, but {ue2_bad()}: the radio is the probable cause, stay", "C3")
         return d
 
+    dead = {"x": None, "n": 0}       # E2E_UE1_C3: serving PSA of UE1 and windows in a row with the condition
+
     def ue1(snap, e, s, c):
         d, rob = core.camera(snap, e, s, c), snap.entities["rob"]
+        if cfg["ue1_c3"] == "on":
+            u = ue1_c3(snap, e, dead, cfg)
+            if u is not None:
+                return u
         if (cfg["fast_psa"] == "on" and d["rule"] == "C2" and d["action"] != "STAY" and e.serving == rob.serving
                 and mem["rob"].c3_streak == 1):
             return decide._held(d, f"UE2 gets too few packets on PSA-{rob.serving.upper()} too: C3 check first")
