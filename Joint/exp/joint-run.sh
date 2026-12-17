@@ -7,14 +7,19 @@
 #   The run is done when the last line of /tmp/joint.log is "== done". About 2.5 min + the timeline per run.
 # Argument: name of a timeline in Joint/exp/scenarios/ (format: Joint/exp/timeline.py).
 # Settings (environment variables):
-#   MODES     none | ran | core | both | joint | joint-new (default "both"). Both programs run and log in each mode; only the deciding
+#   MODES     none | ran | core | both | joint | joint-new | joint-ml | joint-new-a2 | joint-ml-a2 (default "both") Both programs run and log in each mode; only the deciding
 #             changes: the xApp decides in ran and both (E2E_DECIDE=1), the core controller in core and both
 #             (E2E_POLICY=rules, else stay). joint: the joint controller decides the handovers and the PSA changes
 #             (Joint/ctrl/joint_ctrl.py); the xApp only carries out its handover commands. joint-new: the same with the
 #             new rules of 13 Dec (E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN, and from 20:00 on E2E_NOISE_BLOCK and
 #             E2E_RADIO_C3, from 21:00 on E2E_SHARE_DU; from 14 Dec 15:00 on E2E_TARGET_CHECK; from 16 Dec 13:00 on
 #             E2E_UE1_C3: replay of the 220 joint-new runs before it, same decisions in 218, the other 2 are ml-r19;
-#             Joint/ctrl/jconfig.py).
+#             Joint/ctrl/jconfig.py). joint-ml (Ali, 16 Dec): joint-new with E2E_ML_ADVICE=on. The runner also starts the ML
+#             advisor (ML/live/shadow.py --advice, model ML_MODEL); it writes ml_advice.csv and ml/ in the run folder.
+#             joint-new-a2 (Ali, 16 Dec): joint-new with E2E_LATE_SNR_FAST=on E2E_LATE_DROP_DB=99: the late handover uses the UL SNR
+#             of the last second, not the median of 5 s (Joint/ctrl/joint_rules/late.py, variant A2 of the offline replay).
+#             joint-ml-a2 (Ali, 16 Dec): joint-ml and joint-new-a2 together (variant B), with the advisor as in joint-ml.
+#   ML_MODEL  model folder for joint-ml and joint-ml-a2 (default ML/data/model-0216). Needs ML/.venv (ML/README.md).
 #   RUNS      valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY more runs (default 2).
 #   CAM_RATE_MBIT   upload of UE1 (default 1; until 13 Dec 17:30 it was 4. With 4 the UL of UE2 is already weak before the first event)
 #   RATE_B_MBIT     rate limit of PSA-B during the whole run, or off (default 6, as the two-flow runs of phase 5)
@@ -57,6 +62,7 @@ CU_BIN=${CU_BIN:-}
 cu_bin=${CU_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-softmodem}   # what RAN/run-node.sh starts
 UE_FIX=${UE_FIX:-0}
 RAW_LOG=${RAW_LOG:-0}
+ML_MODEL=$(realpath -m "${ML_MODEL:-$root/ML/data/model-0216}")
 [[ $RAW_LOG == 0 || $RAW_LOG == 1 ]] || { echo "RAW_LOG: 0 or 1, not $RAW_LOG"; exit 1; }
 ue_var=$root/build/cu-variant/uefix
 UE_BIN=""; [[ $UE_FIX == 1 ]] && UE_BIN=$ue_var/nr-uesoftmodem-uefix
@@ -66,8 +72,11 @@ ue_bin=${UE_BIN:-$root/upstream/oai/cmake_targets/ran_build/build/nr-uesoftmodem
 [[ $EUID -eq 0 ]] || { echo "run with sudo (usage: header of the script)"; exit 1; }
 for m in $MODES; do
   case $m in none | ran | core | both) ;;
-    joint | joint-new) [[ -z $RAN_ENV ]] || { echo "mode $m: use CORE_ENV, not RAN_ENV"; exit 1; } ;;
-    *) echo "unknown mode: $m (none, ran, core, both, joint, joint-new)"; exit 1 ;; esac
+    joint | joint-new | joint-ml | joint-new-a2 | joint-ml-a2) [[ -z $RAN_ENV ]] || { echo "mode $m: use CORE_ENV, not RAN_ENV"; exit 1; } ;;
+    *) echo "unknown mode: $m (none, ran, core, both, joint, joint-new, joint-ml, joint-new-a2, joint-ml-a2)"; exit 1 ;; esac
+  if [[ $m == joint-ml* ]]; then
+    [[ -x $root/ML/.venv/bin/python && -f $ML_MODEL/meta.json ]] || { echo "joint-ml: no ML/.venv or no model in $ML_MODEL"; exit 1; }
+  fi
 done
 [[ $RUNS =~ ^[1-9][0-9]*$ && $MAX_RETRY =~ ^[0-9]+$ ]] || { echo "RUNS, MAX_RETRY: whole numbers"; exit 1; }
 [[ $CAM_RATE_MBIT =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "CAM_RATE_MBIT: Mbit/s"; exit 1; }
@@ -178,11 +187,15 @@ run_one() { # <mode> <run number>; $run is set
     echo "CU_BIN=${cu_bin#"$root"/}"; echo "CU_SHA256=$(sha256sum <"$cu_bin" | cut -c1-16)"; echo "SRB1_LIMIT_MS=$SRB1_LIMIT_MS"
     echo "UE_BIN=${ue_bin#"$root"/}"; echo "UE_SHA256=$(sha256sum <"$ue_bin" | cut -c1-16)"; echo "UE_FIX=$UE_FIX"
     echo "RAW_LOG=$RAW_LOG"
+    [[ $mode == joint-ml* ]] && echo "ML_MODEL=${ML_MODEL#"$root"/}"
   } >"$run/settings.txt"
   [[ $mode == ran || $mode == both ]] && decide=(E2E_DECIDE=1)
   [[ $mode == core || $mode == both ]] && policy=rules
   [[ $mode == joint* ]] && prog=$root/Joint/ctrl/joint_ctrl.py
   [[ $mode == joint-new ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on E2E_UE1_C3=on)
+  [[ $mode == joint-ml ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on E2E_UE1_C3=on E2E_ML_ADVICE=on)
+  [[ $mode == joint-new-a2 ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on E2E_UE1_C3=on E2E_LATE_SNR_FAST=on E2E_LATE_DROP_DB=99)
+  [[ $mode == joint-ml-a2 ]] && new=(E2E_EARLY_HO=on E2E_FAST_PSA=on E2E_ECHO_RETURN=on E2E_NOISE_BLOCK=on E2E_RADIO_C3=on E2E_SHARE_DU=on E2E_TARGET_CHECK=on E2E_UE1_C3=on E2E_ML_ADVICE=on E2E_LATE_SNR_FAST=on E2E_LATE_DROP_DB=99)
 
   CU_BIN=$CU_BIN UE_BIN=$UE_BIN E2E_SRB1_REORDER_MS=$SRB1_LIMIT_MS pilot_lab b0 report "$hub_init"
   # /proc: the program that runs, not the one that was asked for
@@ -216,6 +229,13 @@ run_one() { # <mode> <run number>; $run is set
   python3 -I -B "$exp/queue_log.py" "$run/queue.csv" "${ep[@]}" 2>"$run/queue.err" & M_PIDS+=($!)
   ip netns exec "$UPF_NS" python3 -I -B "$exp/echo_log.py" "$run/echo.csv" "$UPF_CORE_IP" a="$PSA_A_CORE_IP" \
     b="$PSA_B_CORE_IP" 2>"$run/echo.err" & M_PIDS+=($!)
+  # joint-ml, joint-ml-a2: the advisor waits for t0 in settings.txt, then forecasts each second at T + 0.2 s (ML/live/shadow.py)
+  # OMP_NUM_THREADS=1 (17 Dec): without it, the start (import lightgbm, numpy) uses 2.7 s CPU in 0.4 s on 16 cores, because
+  # libgomp starts one thread per CPU that spin-waits (GNU libgomp doc, OMP_NUM_THREADS and GOMP_SPINCOUNT); with it 0.36 s.
+  # The forecasts do not change: shadow.py predicts with num_threads=1. Night batch of 16 Dec: 19 of 20 V6 fails of joint-ml-a2
+  # were in the first rt window, which holds this start.
+  [[ $mode == joint-ml* ]] && { env OMP_NUM_THREADS=1 "$root/ML/.venv/bin/python" "$root/ML/live/shadow.py" --run "$run" --advice --model "$ML_MODEL" \
+    >"$run/ml.log" 2>&1 & M_PIDS+=($!); }
   sleep 1
 
   echo "t_plan,t_real,side,type,target,value,result" >"$run/events.csv"

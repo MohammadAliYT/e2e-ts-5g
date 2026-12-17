@@ -99,6 +99,7 @@ class RadioState:
                       "nb_age_s": None if age is None else age / 1000, "nb_seq": h.seq,
                       "ul_snr": statistics.median(h.snr) if h.snr else None,
                       "ul_snr_last": h.snr[-1] if h.snr else None,      # only for fast_psa (joint.py)
+                      "ul_snr_drop3": h.snr[-4] - h.snr[-1] if len(h.snr) >= 4 else None,   # E2E_LATE_SNR_FAST (late.py)
                       "ul_snr_raw": snr,      # also without traffic (handover.py ue2_bad). A lost link can keep its last
                       # value for 30 s or more: the DU keeps the UE until its UL failure timer ends, and pusch_pc.avg_snr
                       # changes only with a received PUSCH (OAI gNB_scheduler_primitives.c nr_mac_signal_dtx; lab 15 Dec)

@@ -18,6 +18,7 @@ import os
 import radio_inputs
 from joint_rules import late
 from joint_rules import left_du
+from joint_rules import ml_advice
 from joint_rules import order
 from joint_rules import radio
 from joint_rules import share_du
@@ -149,13 +150,16 @@ class Radio:
                 d["blocked_by"] = d["blocked_by"] or "one move per target DU per window"
         return [d if x["ue"] == "ue2" and x["action"] == "STAY" else x for x in ds]
 
-    def fast_guard(self, core, held, c1_streak):
+    def fast_guard(self, core, held, c1_streak, t=None):
         """fast_psa: C1 moves after 2 windows only if the radio of UE2 is good now. If not, it needs 3 windows as before: the
-        radio rules use a median of 5 s and need that time to ask for the handover, which goes first (test 7)."""
+        radio rules use a median of 5 s and need that time to ask for the handover, which goes first (test 7).
+        Not with a warning of the ML advisor with cause core (E2E_ML_ADVICE=on): the model says the radio is not a cause."""
         snap = self.rows[-1][1] if self.rows else None
         e = snap.entities.get("ue2") if snap else None
         snr = e.metrics.get("ul_snr_last") if e else None
         if self.cfg["fast_psa"] != "on" or snr is None or snr >= self.cfg["early_snr_db"]:
+            return core
+        if t is not None and ml_advice.current.warn(2, t, ("core",)):
             return core
         n = self.cfg["c1_windows_no_echo"]
         return [held(d, f"UL SNR of UE2 {snr:.1f} dB: the radio may be a cause, {n} windows") if d["flow"] == "rob"
@@ -164,7 +168,7 @@ class Radio:
     def step(self, core, core_pending, t, held, core_snap, c1_streak=0):
         """Order of the moves of this window, then the handover command. Returns the core decisions."""
         last = self._early(self.rows[-1][2], core_snap) if self.rows else []
-        core = self.fast_guard(core, held, c1_streak)
+        core = self.fast_guard(core, held, c1_streak, t)
         core, last = order.run(core, last, core_pending, set(self.pipe.req), self.cfg["rank"], held)
         for d in last:
             d["sent"] = False

@@ -27,7 +27,10 @@ in the process of the joint controller.
       PSA x and all echoes of x of the last echo_max_age_s lost (at least one). Both, because the echo ends at the PSA (a lost echo with packets of UE1 is
       not a dead path for UE1) and 0 packets can also be the radio of UE1 (the echo does not use the radio). Action: to the other
       PSA, x blocked for fail_block_s (as C3 of UE2). Also to a PSA with a full mark: a full PSA still passes packets. No move if
-      the echo of the other PSA is lost too. One move per window and UE2 first: decide.run (Core/ctrl/decide/__init__.py)."""
+      the echo of the other PSA is lost too. One move per window and UE2 first: decide.run (Core/ctrl/decide/__init__.py).
+  C1 with E2E_ML_ADVICE=on (mode joint-ml, Ali 16 Dec 2026): a warning of the ML advisor for UE2 with cause core or both makes
+      1 window enough (ml_advice.py). The C1 condition and the slow echo of PSA-A must still be true; without echo data still
+      c1_windows_no_echo."""
 import math
 from dataclasses import replace
 
@@ -35,11 +38,16 @@ import decide
 import echo
 from decide import rules as core
 
+from . import ml_advice
+
 
 def ue2(snap, e, s, cfg):
     if e.serving == "b":
         return _c4(snap, e, s, cfg)
-    d = core.robot(snap, e, s, cfg)
+    ml = ml_advice.current.warn(2, snap.t, ml_advice.CORE)
+    d = core.robot(snap, e, s, dict(cfg, c1_windows=1) if ml else cfg)     # once: robot() counts c1_streak
+    if ml and d["rule"] == "C1":
+        d = dict(d, reason=f"{d['reason']}; ML warning ({ml})")
     if d["rule"] != "C1" or cfg["echo_rule"] != "on":
         return d
     state, txt = echo.state(snap.points["a"].metrics, cfg)

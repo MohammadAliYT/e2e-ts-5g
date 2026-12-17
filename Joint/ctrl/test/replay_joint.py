@@ -8,6 +8,8 @@ Variants (environment variables):
   REPLAY_ECHO=model        echo.csv for a run of phase 5, which has none: 0.08 ms, plus the N9 delay of PSA-A from
                            timeline.log (pilot P3: 10 ms N9 delay raised the echo of PSA-A by 10.00 ms)
   REPLAY_NEF=fail, REPLAY_COUNTERS=none   as in replay_ctrl.py
+  REPLAY_ADVICE=<file>     advice of the ML advisor (format of ml_advice.csv, for example from ML/train/oof_advice.py), written
+                           to <output>/ml_advice.csv at its t_done; use with REPLAY_SET="E2E_ML_ADVICE=on"
 Usage: python3 -I -B Joint/ctrl/test/replay_joint.py <controller code folder> <run folder> <output folder>
 The code folder is Joint/ctrl, or an older version of the joint controller (core_ctrl.py with E2E_POLICY=joint).
 Output: decisions.csv, ran_decide.csv, ctrl-ti.log, ho-cmd.txt (handover commands)."""
@@ -94,13 +96,20 @@ for name in ("ran.csv", "ran_state.csv"):
         ev.append((0.0, name, lines[0]))
         for ln in lines[1:]:
             ev.append((int(ln.split(",", 1)[0]) + 0.005, name, ln))
+adv = os.environ.get("REPLAY_ADVICE")
+if adv:
+    lines = open(adv).read().splitlines(True)
+    ev.append((0.0, "ml_advice.csv", lines[0]))
+    i_td = lines[0].rstrip("\n").split(",").index("t_done")
+    for ln in lines[1:]:
+        ev.append((float(ln.rstrip("\n").split(",")[i_td]), "ml_advice.csv", ln))
 os.environ["E2E_CMD"] = os.path.join(out, "ho-cmd.txt")
 open(os.environ["E2E_CMD"], "w").close()
 ev.sort(key=lambda e: e[0])
 times = [e[0] for e in ev]
 state = {"now": t_start, "i": 0}
 fh = {n: open(os.path.join(out, n), "w", encoding="utf-8") for n in ("robot-live.txt", "probe-live.txt", "counters.csv", "echo.csv",
-                                                                "ran.csv", "ran_state.csv")}
+                                                                "ran.csv", "ran_state.csv", "ml_advice.csv")}
 
 
 def feed():

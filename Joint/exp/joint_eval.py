@@ -31,7 +31,8 @@ import timeline   # noqa: E402
 
 DEADLINE_MS, UE2_MIN_PCT, UE1_MAX_LOSS_PCT, OUTAGE_MS, COMPLETE = 10.0, 50.0, 5.0, 100.0, 0.95
 PKT_BITS = 1200 * 8                       # iperf3 -l 1200 (tools/traffic.sh); its rate counts the payload
-RAN_ON, CORE_ON = ("ran", "both", "joint", "joint-new"), ("core", "both", "joint", "joint-new")
+RAN_ON = ("ran", "both", "joint", "joint-new", "joint-ml", "joint-new-a2", "joint-ml-a2")
+CORE_ON = ("core", "both", "joint", "joint-new", "joint-ml", "joint-new-a2", "joint-ml-a2")
 UE_OF = {"rob": "UE2", "cam": "UE1"}
 SUMMARY = ["time", "scenario", "mode", "run", "valid", "why", "rt_min", "ue2_ul_in10", "ue2_dl_in10", "ue2_outage_ms",
            "ue1_mbps", "ue1_loss_pct", "ue1_core_loss_pct", "both_ok_pct", "ue1_handovers", "ue2_handovers",

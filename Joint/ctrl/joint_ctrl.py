@@ -31,7 +31,7 @@ import jconfig                          # noqa: E402
 import noise                            # noqa: E402
 import snapshot                         # noqa: E402
 import state                            # noqa: E402
-from joint_rules import core_rules      # noqa: E402
+from joint_rules import core_rules, ml_advice      # noqa: E402
 
 ECHO_COLUMNS = ["echo_a", "echo_b", "ref_echo_a", "ref_echo_b"]
 COLUMNS = list(decision_log.COLUMNS)
@@ -99,10 +99,11 @@ def main():
     noises = noise.Noise(os.environ.get("E2E_L1_DIR") or os.path.join(_here, "..", "..", "results", "f1-smoke"), cfg["t0"], cal_end)
     radio = handover.Radio(run, cfg, noises)
     core_rules.install(mem, cfg, radio.ue2_bad)
+    advice = ml_advice.start(cfg, run)
     print(f"joint_ctrl: start {t_start:.3f}, {cfg['duration_s']:.0f} s, window {cfg['window_s']} s, "
           f"early_ho {cfg['early_ho']}, fast_psa {cfg['fast_psa']}, echo_return {cfg['echo_return']}, "
           f"noise_block {cfg['noise_block']}, radio_c3 {cfg['radio_c3']}, share_du {cfg['share_du']}, "
-          f"target_check {cfg['target_check']}, "
+          f"target_check {cfg['target_check']}, ue1_c3 {cfg['ue1_c3']}, ml_advice {cfg['ml_advice']}, "
           f"calibration until {cal_end:.3f}", flush=True)
     flow_dir, k = {"rob": "ul", "cam": cfg["cam_dir"]}, 0
     while not stop:
@@ -125,6 +126,7 @@ def main():
         st.ref.update(t, stats)
         ech.add(echo_tail.read(), t)
         noises.read(t)
+        advice.read()
         pending = {}     # results of the running PSA changes
         for f in cfg["flows"]:
             pending[f] = nef.check_pending(f, c.get(f"{f}_{flow_dir[f]}_a"), c.get(f"{f}_{flow_dir[f]}_b"), t, cfg["confirm_s"])
