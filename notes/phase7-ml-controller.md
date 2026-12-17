@@ -1,6 +1,8 @@
 # Phase 7: ML for the joint controller (plan)
 
-Status: 15 Dec 2026. Plan only. No ML code yet. Branch `ml-controller` (from `joint-controller`, commit `ce278ed`). The decisions in section 9 are open (Ali).
+Status: 17 Dec 2026. Steps 1 to 4 are done. Results in section 11: the forecast is good offline, but the ML advice gives no measurable gain in the lab. Branch `ml-controller` (from `joint-controller`, commit `ce278ed`). Code: `ML/` (`ML/README.md`), mode `joint-ml` of `Joint/exp/joint-run.sh`.
+
+Status of 15 Dec: plan only (sections 1 to 10).
 
 Abbreviations: BSR = buffer status report, CPU = central processing unit, DU = distributed unit, F1 score = harmonic mean of precision and recall, HARQ = hybrid automatic repeat request, KPI = key performance indicator, LSTM = long short-term memory (a recurrent neural network), MAC = medium access control, ML = machine learning, PSA = PDU session anchor, RL = reinforcement learning, RLC = radio link control, rt = real-time factor of the RFsim hub, SNR = signal-to-noise ratio, UE = user equipment, UL = uplink.
 
@@ -176,6 +178,8 @@ The joint controller (`Joint/ctrl/`) uses only the Python standard library. `rad
 5. Core values each 100 ms (gap 4 of section 3): an A/B lab test first, or not.
 6. Shadow mode (section 1.1) as a necessary step before the live test of `joint-ml`, or not.
 
+State of 17 Dec: 1: used as proposed (warning and cause, the rules keep control, mode `joint-ml`). 2 and 3: 30 random timelines (section 11.1). 4: a library in a virtual environment (`ML/.venv`, LightGBM). 6: shadow mode done on 15 Dec (section 11.2). 5: open.
+
 ## 10. Sources
 
 - [ITU Journal 2022, radio link failure prediction](https://itu.int/pub/S-JNL-VOL3.ISSUE2-2022-A15)
@@ -185,3 +189,55 @@ The joint controller (`Joint/ctrl/`) uses only the Python standard library. `rad
 - [arXiv 2404.08113, deep and transfer learning for handover in O-RAN](https://arxiv.org/html/2404.08113v2)
 - [NSF PAR, classifiers for handover prediction](https://par.nsf.gov/servlets/purl/10470111)
 - [arXiv 2508.09152, fault detection in the 5G core](https://arxiv.org/pdf/2508.09152)
+
+## 11. Results (15 to 17 Dec)
+
+### 11.1 Data and model
+
+- Random timelines: `ML/timelines/gen.py`, 30 timelines (`ml-r01` to `ml-r30`, seed 1215) plus `ml-r11b` (16 Dec: `ml-r11` with less noise, because `ml-r11` lost the link of UE2 and gave rt 0.90). Split (`ML/timelines/split.json`): 6 test timelines `ml-r05`, `ml-r13`, `ml-r18`, `ml-r20`, `ml-r29`, `ml-r30`, the others for training. Generator rule `NOISE_LOSS_MAX`: noise in dBFS plus path loss at most -48 on each link that can serve a UE.
+- Training table `ML/data/table-0216.csv`: 167,748 rows (one per UE and second) from the valid joint runs, 47 timelines, 93 inputs. Only values that the controller has at that second.
+- Model `ML/data/model-0216`: LightGBM, 300 trees. Target A (UE bad in the next 3 s) per UE, threshold for at most 1 false alarm per minute on the training timelines. Target B (cause none, radio, core, both).
+- Scores with one timeline left out (`ML/data/scores-0216b/scores.json`):
+
+| Target | Rows | Average precision, model | Simple rule (baseline) | Random |
+|---|---|---|---|---|
+| A, UE2 | 67,472 | 0.622 | 0.464 | 0.077 |
+| A, UE1 | 75,762 | 0.118 | 0.033 | 0.022 |
+| B, cause | 22,607 | macro F1 0.887 | | |
+
+  UE2: recall 0.597 at precision 0.609, 1.77 false alarms per minute. Most important inputs for UE2: UL delay percentiles of UE2, UL SNR, UL BLER and the change of the UL SNR in 3 s.
+- Against the moves of the rules (first model, 15 Dec, git d4d286f): 260 of 274 UE2 problems had a warning before the move, against 208 with the simple rule.
+- Training time: one fit of target A for UE2 (84,000 rows, 93 inputs, 300 trees) takes 0.7 s on the CPU (17 Dec). A GPU gives no gain here. A deep sequence model (LSTM) needs much more data (section 6.2).
+
+### 11.2 Shadow mode (15 Dec)
+
+3 runs (`joint-story`, `joint-new`), all valid, rt 0.985 or more. The live forecast was the same as the offline forecast in 99.2 to 100 % of the seconds. One forecast takes about 10 ms.
+
+### 11.3 Live test: `joint-ml-a2` against `joint-new-a2` (16 and 17 Dec)
+
+Mode `joint-ml` (Ali, 16 Dec): `joint-new` with `E2E_ML_ADVICE=on` (`Joint/ctrl/joint_rules/ml_advice.py`). The advisor (`ML/live/shadow.py --advice`) writes `ml_advice.csv` each second at T + 0.2 s. A warning for UE2 with cause radio or both replaces the UL share condition of the late handover, and 1 window is enough. A warning with cause core or both makes 1 window enough for C1. A late row or no file: the rules of `joint-new`. Batch and table: phase 6 note, section 5.2.
+
+| | `joint-new-a2` | `joint-ml-a2` |
+|---|---|---|
+| Valid runs (14 timelines) | 42 | 46 |
+| Both good (mean of the 14 timelines) | 94.9 % | 94.9 % |
+| UE2 UL within 10 ms | 88.6 % | 88.3 % |
+| Longest outage of UE2 | 514 ms | 499 ms |
+| UE1 loss | 0.56 % | 0.56 % |
+
+1. The difference is -0.03 points. `joint-ml-a2` is better in 5 of 14 timelines. All differences are within 2 points, and 10 of 14 are within the spread of the runs (1.2 points).
+2. The warning is used: it is in the reason of 41 of 179 moves, in 29 of 46 runs. But the number of moves per run is the same in 12 of 14 timelines. The model mostly warns about problems that the rules also find.
+3. Section 4 gave an upper limit of about 2.7 points and a realistic gain of about 1 point, not significant with 3 to 5 runs. The result agrees with this.
+4. Not a held-out test: model-0216 learned on all 47 timelines, also on the 6 test timelines (1,200 to 1,448 rows each, from their runs in other modes), because `train.py --save` fits the final model on all rows. The test timelines thus help the model. Even so, it gives no gain.
+5. Hypothesis (not checked): the forecast is not the limit. The limits are the UL radio of the lab (class 3 of section 4), the time of the handover (about 1 s), and the advice saves at most 1 window. Check: offline replay of the `joint-ml-a2` runs with and without the advice (`Joint/ctrl/test/replay_joint.py`, `REPLAY_ADVICE`, `ML/train/oof_advice.py`). If the moves come earlier and the KPI does not change, a better model does not help.
+
+### 11.4 Lab cost of the advisor
+
+The first version of the advisor gave rt below 0.98 in the first 10 s window in 19 of 62 runs. Cause and fix (`OMP_NUM_THREADS=1`): phase 6 note, section 5.2. With the fix: 0 of 10 runs (17 Dec). The CPU time of the xApp does not change (12.1 s against 11.7 s per run).
+
+### 11.5 Meaning for the thesis
+
+1. In this lab, the rules of `joint-new` (with a2) are already close to the limit. The ML advice does not make them better.
+2. "No gain" is a valid result (section 1, item 3). The test: one timeline left out offline, shadow mode, and a live comparison with valid runs only. Limit: the live model also learned on the test timelines (section 11.3, item 4).
+3. The work on the data gave the a2 rule (phase 6 note, section 3.8). It is not a direct output of the model.
+4. The model learns this lab only (section 8). In a network with fading, more cells and more UEs a forecast can have more room. This is not shown here.

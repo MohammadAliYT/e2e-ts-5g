@@ -1,6 +1,8 @@
 # Phase 6: joint RAN and core controller (design note)
 
-Status: 15 Dec 2026. The batch of 14 and 15 Dec is done (section 5.1): tests 6 to 10 with 5 valid runs in each mode, and runs of `joint-new` with one rule off. State of 13 Dec: the four pilots passed (section 7), the joint runner works in all five modes (section 8), the echo rule passed its first lab run (section 3.4), and the joint control loop passed tests 1 to 5 in the lab with the new rules (sections 3.5 to 3.7, results in section 4): test 5 three times, the others once. The joint code is in its own folder `Joint/ctrl`, and `Core/ctrl` is the version of git c714a6c. Tests 6 to 10 had no lab run yet. "(Ali)" = decided by Ali on 12 Dec or, with the date, on 13 Dec. "(proposal)" = needs a decision from Ali. "Hypothesis" = not verified; the check is named.
+Status: 17 Dec 2026. Two rules added on 16 and 17 Dec: C3 for UE1 and the fast SNR check "a2" (section 3.8). a2 is on by default in `joint-new` since 17 Dec 12:45. The batch of 16 and 17 Dec is done (section 5.2). The ML part is in `notes/phase7-ml-controller.md`.
+
+Status of 15 Dec: the batch of 14 and 15 Dec is done (section 5.1): tests 6 to 10 with 5 valid runs in each mode, and runs of `joint-new` with one rule off. State of 13 Dec: the four pilots passed (section 7), the joint runner works in all five modes (section 8), the echo rule passed its first lab run (section 3.4), and the joint control loop passed tests 1 to 5 in the lab with the new rules (sections 3.5 to 3.7, results in section 4): test 5 three times, the others once. The joint code is in its own folder `Joint/ctrl`, and `Core/ctrl` is the version of git c714a6c. Tests 6 to 10 had no lab run yet. "(Ali)" = decided by Ali on 12 Dec or, with the date, on 13 Dec. "(proposal)" = needs a decision from Ali. "Hypothesis" = not verified; the check is named.
 
 Abbreviations: AF = application function, AMF = access and mobility management function, BLER = block error rate, CU = central unit, DL = downlink, DN = data network, DU = distributed unit, GTP-U = GPRS tunnelling protocol, user plane, KPI = key performance indicator, MCS = modulation and coding scheme, ML = machine learning, N3 = link between the RAN and a UPF, N6 = link between a PSA and the DN, N9 = link between two UPFs, NEF = network exposure function, PCF = policy control function, PRB = physical resource block, PSA = PDU session anchor, RAN = radio access network, RIC = RAN intelligent controller, RL = reinforcement learning, RSRP = reference signal received power, rt = real-time factor of the RFsim hub, SMF = session management function, SNR = signal-to-noise ratio, TI = traffic influence, UDR = unified data repository, UE = user equipment, UL = uplink, ULCL = uplink classifier, UPF = user plane function, xApp = application on the RIC.
 
@@ -319,6 +321,18 @@ Limits:
 - A link that breaks in less than about 2 s cannot be saved by a handover command. The first version of test 2 shows this.
 - The controller reads a log file of the DU. In a real network this value would come over an interface, for example as a performance measurement over E2 or O1 (hypothesis, to check for section 11).
 
+### 3.8 Rules of 16 and 17 Dec: C3 for UE1 and the fast SNR check (a2)
+
+| Switch | Rule | Reason |
+|---|---|---|
+| `E2E_UE1_C3` (Ali, 16 Dec) | UE1 leaves a PSA that gets none of its packets at the DN while all echoes of that PSA of the last 3 s are lost, in 2 windows in a row. Target: the other PSA, only if its echo is not lost too. The dead PSA is blocked for `fail_block_s` (`joint_rules/core_rules.py`) | The core rules have C3 only for UE2, and C2 of UE1 needs packets into the PSA. Thus a cut N9 was not seen: `ml-r19` in `joint-new`, UE1 on PSA-B with N9 cut, 100 % loss for 21 s |
+| `E2E_LATE_SNR_FAST` with `E2E_LATE_DROP_DB=99` ("a2", Ali, 16 Dec) | Condition 3 of the late handover (`E2E_EARLY_HO`, section 3.6) uses the UL SNR of the last second, not the median of 5 s (`joint_rules/late.py`). With `LATE_DROP_DB=99` the second part of the condition (a fall of 6 dB in 3 s) is off | OAI already averages the SNR (`nr_mac_pc_snr`, factor 0.975 per reception), and the median of 5 s comes on top. In the 128 late handovers of the valid `joint-new` runs, the 1 s SNR fell by 6 dB a median of 5 s before the move |
+
+Results:
+
+- `E2E_UE1_C3`: replay of the 220 valid `joint-new` runs before it: the rule acts only in the 2 `ml-r19` runs. Lab test of 16 Dec (9 valid runs): `ml-r19` 84.7 to 93.7 % "both good", UE1 back on PSA-A 4.6 to 6.2 s after the cut. On in `joint-new` since 16 Dec 13:00 (git f6c1398).
+- a2: +0.9 points "both good" against `joint-new` over 14 timelines (section 5.2). On by default in `joint-new` and `joint-ml` since 17 Dec 12:45 (Ali, git 3590b39). Since then the modes `joint-new-a2` and `joint-ml-a2` have the same switches as `joint-new` and `joint-ml`. They stay as names of the runs of 16 and 17 Dec. Each run writes its switches to `controller-settings.txt` (`late_snr_fast`), so older `joint-new` runs stay separable.
+
 ## 4. Tests (Ali)
 
 | # | Event | Expected result | The pilot proves it wrong if |
@@ -458,6 +472,42 @@ Limits:
 - Part 2 has two timelines only. A rule without effect there can have an effect in other cases.
 - A sudden step of 5 dB can break the link before a rule can act (test 10, 1 run; test 2, first version).
 
+### 5.2 Batch of 16 and 17 Dec: `joint-new`, `joint-new-a2`, `joint-ml-a2`
+
+`Joint/exp/batch.sh`, 16 Dec 23:32 to 17 Dec 09:50 (rounds 1 to 3 of 4, stopped by `END_BY`), git f6c1398 with the uncommitted modes of git 52d600a. On 17 Dec: 6 runs of `ml-r05` in `joint-ml-a2` (test of the OMP fix, below) and 4 runs to fill the gaps (11:55 to 12:11). 14 timelines: tests 2 and 6 to 10, `joint-story`, `radio-then-core` and the random timelines `ml-r05`, `ml-r13`, `ml-r18`, `ml-r20`, `ml-r29`, `ml-r30` (the test timelines of the ML split; the lab model also learned on them, phase 7 note, section 11.3). `joint-ml-a2` = `joint-new-a2` with the advice of the ML model (phase 7 note, section 11).
+
+Validity: `joint-new` 41 of 47 runs valid, `joint-new-a2` 42 of 54, `joint-ml-a2` 46 of 75. Causes: rt below 0.98 (V6) 23 (20 in `joint-ml-a2`), V14 14, no neighbour cell in the report at the start 10.
+
+rt of `joint-ml-a2`: 19 of its 20 V6 fails were in the first 10 s rt window, which holds the start of the ML advisor. Mean of the first window: 0.9805 against 0.9899 in `joint-new`. After it, the lowest rt was the same in both modes (0.985). Cause: the start of the advisor (`import lightgbm`, `numpy`) used 2.7 s CPU in 0.4 s, because libgomp starts one thread per CPU that spin-waits (GNU libgomp manual, `OMP_NUM_THREADS`, `OMP_WAIT_POLICY`, `GOMP_SPINCOUNT`). With `OMP_NUM_THREADS=1`: 0.36 s CPU, the same forecasts (`ML/live/shadow.py` predicts with `num_threads=1`). Fix in the runner (git 52d600a). Lab test of 17 Dec (`ml-r05`, 6 runs): no V6 fail (before: 6 of 8), first window 0.987 to 0.992.
+
+**Both UEs good** (%, mean of the valid runs; 3 runs each, except `ml-r05`: 2 in `joint-new`, 7 in `joint-ml-a2`):
+
+| Timeline | `joint-new` | `joint-new-a2` | `joint-ml-a2` |
+|---|---|---|---|
+| `joint-story` | 92.6 | 92.8 | 92.4 |
+| `ml-r05` | 94.3 | 93.5 | 94.4 |
+| `ml-r13` | 82.9 | 89.8 | 89.4 |
+| `ml-r18` | 98.8 | 98.2 | 96.2 |
+| `ml-r20` | 97.5 | 97.0 | 96.4 |
+| `ml-r29` | 97.6 | 97.4 | 97.6 |
+| `ml-r30` | 96.4 | 97.3 | 96.9 |
+| `radio-then-core` | 94.7 | 94.9 | 93.7 |
+| 10 cell and PSA-A full | 82.5 | 88.2 | 90.3 |
+| 2 uplink breaks | 95.4 | 96.3 | 97.1 |
+| 6 core, then radio | 94.0 | 95.1 | 96.6 |
+| 7 both at once | 96.9 | 95.0 | 94.8 |
+| 8 core during a handover | 96.6 | 96.3 | 96.1 |
+| 9 UE1 walks, PSA-A full | 95.9 | 97.3 | 97.0 |
+| **Mean of the 14 timelines** | **94.0** | **94.9** | **94.9** |
+
+Other KPIs (mean of the 14 timelines): UE2 UL within 10 ms 88.2, 88.6 and 88.3 %; UE2 DL within 10 ms 98.5 % in each mode; longest outage of UE2 539, 514 and 499 ms; UE1 loss 0.55 to 0.56 %. No lost link in a valid run of `joint-new-a2` or `joint-ml-a2`.
+
+Result:
+
+1. a2 against `joint-new`: +0.9 points, better in 8 of 14 timelines. Most of the gain is in `ml-r13` (+6.9) and test 10 (+5.7), where the UL of the serving cell gets worse fast. Test 7 is 1.9 points lower. The other differences are inside the spread of the runs (median standard deviation 1.2 points in one timeline and mode).
+2. ML on top of a2: -0.03 points, better in 5 of 14 timelines, all differences within 2 points. Details: phase 7 note, section 11.
+3. Decision (Ali, 17 Dec): a2 on by default in `joint-new` and `joint-ml` (section 3.8).
+
 ## 6. Logging, also for ML
 
 ### 6.1 Rules
@@ -541,7 +591,8 @@ P3: the rise is 10 ms and not 20 ms because the delay filter matches destination
 4. Done: copy of the radio rules, echo rule, joint control loop (sections 3.4, 3.5).
 5. Done: joint controller, one pilot run of each test (tests 6 to 10: 14 Dec).
 6. Comparison batch (`Joint/exp/batch.sh`). Done: tests 6 to 10 and the runs with one rule off (14 and 15 Dec, section 5.1). The batch of tests 1 to 5 (13 and 14 Dec) is not in this note yet. Runs of mode `joint-new` before 13 Dec 19:50 have the rules of section 3.6 only and must not be averaged with the later ones. Random timelines for the ML data.
-7. Study of the logs, then the choice of the ML model.
+7. Done: study of the logs, choice of the ML model, mode `joint-ml` (phase 7 note).
+8. Done: C3 for UE1 and a2 (section 3.8), batch of 16 and 17 Dec (section 5.2).
 
 ## 10. Open decisions (Ali)
 
@@ -552,6 +603,7 @@ P3: the rise is 10 ms and not 20 ms because the delay filter matches destination
 5. The new rules of sections 3.6 and 3.7: on by default in mode `joint` after a good lab run, or not.
 6. `E2E_ECHO_RETURN`: keep it or remove it. No benefit measured in section 5.1.
 7. `E2E_RADIO_C3`: a lab test with a new timeline, or a safety rule with the replay of section 3.7 as its check.
+8. Decided 17 Dec (Ali): a2 on by default in `joint-new` and `joint-ml` (section 3.8).
 
 ## 11. Relation to the standards
 
