@@ -1,6 +1,6 @@
 # Phase 6: joint RAN and core controller (design note)
 
-Status: 17 Dec 2026. Two rules added on 16 and 17 Dec: C3 for UE1 and the fast SNR check "a2" (section 3.8). a2 is on by default in `joint-new` since 17 Dec 12:45. The batch of 16 and 17 Dec is done (section 5.2). The ML part is in `notes/phase7-ml-controller.md`.
+Status: 18 Dec 2026. The final batch with all modes and one code version is done (section 5.3); use it for the thesis. Two rules added on 16 and 17 Dec: C3 for UE1 and the fast SNR check "a2" (section 3.8). a2 is on by default in `joint-new` since 17 Dec 12:45. The batch of 16 and 17 Dec is done (section 5.2). The ML part is in `notes/phase7-ml-controller.md`.
 
 Status of 15 Dec: the batch of 14 and 15 Dec is done (section 5.1): tests 6 to 10 with 5 valid runs in each mode, and runs of `joint-new` with one rule off. State of 13 Dec: the four pilots passed (section 7), the joint runner works in all five modes (section 8), the echo rule passed its first lab run (section 3.4), and the joint control loop passed tests 1 to 5 in the lab with the new rules (sections 3.5 to 3.7, results in section 4): test 5 three times, the others once. The joint code is in its own folder `Joint/ctrl`, and `Core/ctrl` is the version of git c714a6c. Tests 6 to 10 had no lab run yet. "(Ali)" = decided by Ali on 12 Dec or, with the date, on 13 Dec. "(proposal)" = needs a decision from Ali. "Hypothesis" = not verified; the check is named.
 
@@ -508,6 +508,58 @@ Result:
 2. ML on top of a2: -0.03 points, better in 5 of 14 timelines, all differences within 2 points. Details: phase 7 note, section 11.
 3. Decision (Ali, 17 Dec): a2 on by default in `joint-new` and `joint-ml` (section 3.8).
 
+### 5.3 Final batch of 17 and 18 Dec: all modes, one code version
+
+`Joint/exp/batch.sh`, 17 Dec 12:36 to 18 Dec 09:21, git 9024600 for all runs. 14 timelines (as section 5.2), 7 modes, 3 rounds. `joint-new` and `joint-ml` have a2 (they have the same switches as `joint-new-a2` and `joint-ml-a2` in section 5.2). `joint` does not have the new rules and a2.
+
+Validity: 338 runs, 293 valid. Each timeline has 3 valid runs in each mode, but `joint-story` in `both` has 2 (3 invalid tries in round 1). Causes of the 45 invalid runs: no neighbour cell in the report at the start 23, V14 18, rt below 0.98 (V6) 2, V6 and V14 1, xApp stopped 1. No run of `joint-ml` failed V6 (48 runs), so the fix `OMP_NUM_THREADS=1` works.
+
+**Both UEs good** (%, mean of the valid runs):
+
+| Timeline | `none` | `ran` | `core` | `both` | `joint` | `joint-new` | `joint-ml` |
+|---|---|---|---|---|---|---|---|
+| `joint-story` | 48.0 | 55.9 | 75.0 | 92.1 | 88.3 | 93.6 | 92.8 |
+| `ml-r05` | 71.6 | 68.9 | 82.5 | 94.0 | 93.0 | 94.0 | 92.9 |
+| `ml-r13` | 89.6 | 89.0 | 90.0 | 89.6 | 87.1 | 91.7 | 90.6 |
+| `ml-r18` | 89.8 | 88.2 | 89.6 | 96.9 | 96.7 | 97.8 | 97.2 |
+| `ml-r20` | 91.6 | 95.5 | 86.2 | 96.4 | 95.5 | 96.4 | 96.4 |
+| `ml-r29` | 82.2 | 81.6 | 97.2 | 97.4 | 97.2 | 97.4 | 97.6 |
+| `ml-r30` | 85.3 | 86.4 | 68.0 | 98.0 | 97.1 | 97.1 | 96.4 |
+| `radio-then-core` | 47.9 | 62.1 | 55.0 | 89.0 | 85.9 | 91.9 | 67.4 |
+| 10 cell and PSA-A full | 34.2 | 68.9 | 40.3 | 90.1 | 90.1 | 89.2 | 90.4 |
+| 2 uplink breaks | 74.3 | 94.9 | 82.0 | 95.7 | 96.0 | 95.7 | 95.7 |
+| 6 core, then radio | 45.5 | 56.0 | 71.7 | 93.8 | 94.9 | 94.1 | 96.2 |
+| 7 both at once | 45.7 | 45.7 | 76.6 | 95.6 | 94.8 | 95.8 | 95.6 |
+| 8 core during a handover | 50.4 | 61.9 | 69.3 | 95.8 | 94.0 | 95.6 | 76.9 |
+| 9 UE1 walks, PSA-A full | 68.2 | 56.1 | 86.7 | 81.8 | 88.1 | 96.4 | 97.2 |
+| **Mean of the 14 timelines** | **66.0** | **72.2** | **76.5** | **93.3** | **92.8** | **94.8** | **91.7** |
+| Mean of the 14 medians | 65.0 | 72.9 | 78.4 | 93.8 | 93.5 | 95.0 | 94.8 |
+
+**Other KPIs** (mean of the 14 timelines; last two rows: per valid run, number of valid runs):
+
+| KPI | `none` | `ran` | `core` | `both` | `joint` | `joint-new` | `joint-ml` |
+|---|---|---|---|---|---|---|---|
+| UE2 UL within 10 ms, % | 64.2 | 67.5 | 76.3 | 86.5 | 86.3 | 88.4 | 85.6 |
+| UE2 DL within 10 ms, % | 83.3 | 81.6 | 97.3 | 97.5 | 98.1 | 98.6 | 96.4 |
+| Longest outage of UE2, ms | 6887 | 10702 | 1110 | 2427 | 679 | 480 | 5102 |
+| UE1 loss, % | 6.16 | 4.46 | 6.10 | 0.64 | 0.66 | 0.55 | 0.57 |
+| PSA changes per run | 0 | 0 | 3.4 | 2.9 | 1.9 | 1.9 | 1.8 |
+| Runs with a lost link | 5 | 4 | 5 | 2 | 1 | 0 | 2 |
+
+**The two bad runs of `joint-ml`.** They cause the low mean of `joint-ml`: without them it is 95.0 %. Both are faults of the OAI software and not decisions of the ML advice. The runs are valid, so they stay in the table.
+
+1. `radio-then-core-joint-ml-20261218-043527` (15.3 %): the late handover of UE2 to DU1 at 27.1 s failed. UE2 applied the handover command in the MAC and then, about 0.15 ms later, processed a MIB of the old cell (PCI 1) that was still on its way. `handle_bcch_bch` (`NR_IF_Module.c:116`) writes the PCI of each MIB into the MAC, and `nr_rrc_mac_config_req_mib` (`config_ue.c:1270-1272`) starts the random access only if this PCI is the PCI of the target cell. Thus UE2 synchronized to DU1 but sent no preamble, and T304 ended after 2 s. UE2 then started more than 380 re-establishments at DU2, and DU2 detected no preamble. The cause of this second part is not known. In all kept runs (1519 handovers with a UE log) this is the only handover without a random access. In 4 other handovers the late MIB came before the MAC had the handover command, and the random access started normally.
+2. `t8-core-in-handover-joint-ml-20261218-080803` (34.6 %): UE2 lost its link at 30.6 s, 0.6 s after the step of the path loss ("max RETX reached on SRB 1"). The controller had not made a move yet. UE2 made a re-establishment at DU1. After it, the UL HARQ processes of DU1 and UE2 did not agree (32,242 lines "Unexpected ULSCH HARQ PID" in `du1.log`), and the UL was bad until the handover to DU2 at 112 s. 13 runs of the batch had a re-establishment that the CU accepted, and 3 of them had many of these lines: this run, `ml-r30-core-20261217-173724` (26.0 %) and `ml-r30-none-20261218-071631` (90.0 %). The other two are without ML. The cause is not known.
+
+Result:
+
+1. The joint control is better than one controller alone: `joint-new` 94.8 % against 72.2 % (`ran`) and 76.5 % (`core`), and better than each of them in all 14 timelines.
+2. `joint-new` is the best mode: +1.5 points against `both` (better in 9 of 14 timelines) and +2.0 points against `joint` (10 of 14). Most of the gain against `both` is in test 9 (+14.6 points). Without test 9 it is +0.5 points. In the bad run of `both` (`t9-walk-psa-full-both-20261218-082803`, 55.1 %) UE2 lost its link at 104.8 s, 0.8 s after UE1 went back to DU1; the cause is not checked. In the bad run of `joint` (`t9-walk-psa-full-joint-20261218-083215`, 74.4 %) the degradation rule moved UE2 to DU1 because UE1 loaded the cell, as in section 5.1. `joint-new` has the rule against it (`E2E_SHARE_DU`).
+3. `joint-new` has no lost link in 42 valid runs, the shortest outage of UE2 and the lowest loss of UE1.
+4. ML gives no measurable gain on top of `joint-new`: 94.8 against 95.0 % (medians), as in section 5.2. Offline replay with and without the advice: phase 7 note, section 11.3.
+
+Limits: 3 runs per timeline and mode. One bad run changes the mean of the 14 timelines by almost 2 points. The median of the standard deviation in one timeline is 1.4 points in `joint-new`. The differences between `both`, `joint` and `joint-new` outside test 9 are thus small.
+
 ## 6. Logging, also for ML
 
 ### 6.1 Rules
@@ -593,6 +645,7 @@ P3: the rise is 10 ms and not 20 ms because the delay filter matches destination
 6. Comparison batch (`Joint/exp/batch.sh`). Done: tests 6 to 10 and the runs with one rule off (14 and 15 Dec, section 5.1). The batch of tests 1 to 5 (13 and 14 Dec) is not in this note yet. Runs of mode `joint-new` before 13 Dec 19:50 have the rules of section 3.6 only and must not be averaged with the later ones. Random timelines for the ML data.
 7. Done: study of the logs, choice of the ML model, mode `joint-ml` (phase 7 note).
 8. Done: C3 for UE1 and a2 (section 3.8), batch of 16 and 17 Dec (section 5.2).
+9. Done: final batch of 17 and 18 Dec, all modes (section 5.3).
 
 ## 10. Open decisions (Ali)
 
