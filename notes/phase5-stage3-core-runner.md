@@ -15,8 +15,7 @@ The runner is a separate part of the repo. It does not change `Controller/`, `to
 | `Core/exp/lib/common.sh` | Values that the runner, the checks and the measurements share: expected exit for each mode, mode file value, counter columns, N9 link ends, expected subscriber data. Added on 8 Dec with the OK of Ali. |
 | `Core/exp/lib/n9delay.sh` | N9 delay: set, show and remove the netem qdisc (section 4.1). |
 | `Core/exp/lib/measure.sh` | Per-flow counters, N4 capture, traffic start and stop, KPI extraction. |
-| `Core/exp/core-batch.sh` | Reads a plan file and calls `core-run.sh` for each line (same plan form as `tools/batch.sh`). |
-| `Core/exp/plans/`, `Core/exp/scenarios/` | Plan files and timelines. |
+| `Core/exp/scenarios/` | Timelines. |
 | `results/core-exp/` | One folder per run and `summary.csv`. |
 
 ## 2. Flows and UEs
@@ -195,7 +194,7 @@ Functions that do not work or are not used:
 
 Configuration and data:
 
-11. Subscriber data (flow rules, 5QIs, GPSIs) is in MongoDB only, made with the webconsole and by hand. No repo file has it. The default webconsole profile added records for a second slice (section 2).
+11. Subscriber data (flow rules, 5QIs, GPSIs) is in MongoDB only, made with the webconsole and by hand. Since 18 Dec an export is in `Core/config/subscribers/` (import: README there). The default webconsole profile added records for a second slice (section 2).
 12. PSA-B has an N3 interface in the SMF configuration, because SMF v1.4.6 selects a PSA only with N3 and N9 (`Core/config/smfcfg.ulcl.yaml`, `bp_manager.go:58-67`). In a real ULCL deployment PSA-B can have N9 only.
 13. The I-UPF uses one address for N3 and N9.
 14. The core start removes all TI data from the UDR (`Core/run-core.sh:72-75`). A real core keeps it.

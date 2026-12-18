@@ -189,14 +189,42 @@ Moves of `ctrl-min` (same second in all valid runs, time from t0):
 
 Regression `c1-delay` with the 4 Mbit/s camera (`ctrl-min`, runs `-162224`, `-162527`, `-162830`): robot to B 23.1 s, back 80.1 s to 81.1 s; robot UL within 10 ms 91.0 % to 91.6 % (runs of 8 Dec with 1 Mbit/s, mode `ctrl`: 90.8 % to 91.3 %). The camera does not change the C1 and C4 decisions.
 
+**This conclusion is not proven (audit of 18 Dec, F22).** The numbers are correct, but the two groups differ in four settings and not only in the upload of UE1 (the camera):
+
+| Setting | Runs of 8 Dec | Runs of 9 Dec |
+|---|---|---|
+| Upload of UE1 | 1 Mbit/s | 4 Mbit/s |
+| Rule for C1 and C4 | share rule (mode `ctrl`) | minimum rule (mode `ctrl-min`) |
+| Path loss to the other cell | 10 dB | 40 dB |
+| Probe interval | 100 ms | 20 ms |
+
+Why this matters: the mode changes the C1 and C4 rules themselves, and the probe gives C4 its input. Thus an effect of the larger upload can be hidden by an effect of another setting. The comparison shows only that the final setup of 9 Dec gives about the same result as the setup of 8 Dec. A check that decides it: `c1-delay`, mode `ctrl-min`, 40 dB and 20 ms, once with 1 Mbit/s and once with 4 Mbit/s. No such pair of runs exists.
+
+More runs (12 Dec, git 5abf378; added on 18 Dec): 2 more valid runs for each mode and each timeline of the table, so 5 runs in total. The share of seconds with both flows in target agrees with the table within 0.7 points: `ctrl-min` 97.6 (`c2-central-full`), 93.9 (`c2-protect`), 92.8 and 93.5 (`c2-mixed`); `static` 76.0, 85.8 to 86.5, 77.5; `edge` 100.0, 79.7, 78.3; `b0` 75.4, 45.3, 34.8. C1 and C2 of 12 Dec have the changes of 10 Dec, so report them as a repetition and not as the same code.
+
 ## 12. Problems found in the batch and their causes
 
 1. Hub rt below 0.98 in 3 runs, all `ctrl-min` (0 of 27 runs of the other modes). Cause: remote logins, not the controller. Each of the 3 low windows (`c2-protect-ctrl-min-20261209-152419` rt 0.931, `c2-mixed-ctrl-min-20261209-160913` 0.978, `c1-delay-ctrl-min-20261209-161921` 0.979) starts within 10 s after the first SSH login of a burst from the same remote host (system journal: 15:25:10, 16:10:02, 16:20:50; at 15:25:10 also the Ubuntu release check `check-new-release-gtk` started: the worst window). Later logins of the same burst (16:11:05, 16:12:15, 16:22:50, 16:24:59) and the login at 14:30:31 gave no low window. The valid `ctrl-min` runs have the same lowest rt as the other modes (0.982 to 0.983). That 3 of 4 login bursts fell into `ctrl-min` runs is timing (the batch order puts `ctrl-min` last in each timeline). Rule for later batches: no remote login while a batch runs, or accept the repeated runs.
 2. Robot UL stop every 2.585 s (lab limit 8). Measured in `c2-mixed-*-20261209-13*` (modes ctrl, static, edge): spacing 2.57 s to 2.62 s, peak 15 ms to 40 ms, about 4 UL packets held for about 30 ms and then sent together (31, 21, 14, 8 ms); the DL and the radio stay good (DU2: 0 UL errors, 0 DTX, BLER 0, MCS 28); the probe of the same UE stops at the same time. 2.585 s × rt 0.99 = 2.56 s = 256 frames. Hypothesis: the UE blind search for new neighbour cells. Evidence: the UE starts the search when `frame_rx % 256 == 0` (`upstream/oai/openair1/SCHED_NR_UE/phy_procedures_nr_ue.c:1245-1255`) as a task in the UE thread pool; the full search runs for a neighbour entry with an unknown PCI (`upstream/oai/openair1/PHY/NR_UE_ESTIMATION/nr_ue_measurements.c:900-950`). The CU sends a periodical report on every measurement object, the serving cell first (`RAN/cu/neighbour.conf:57-58`; `upstream/oai/openair2/RRC/NR/MESSAGES/asn1_msg.c:1254-1262`); the serving object lists only the serving PCI, the UE skips it, and with no neighbour yet it adds an entry with an unknown PCI (`upstream/oai/openair2/RRC/NR_UE/rrc_UE.c:1709-1716`, TS 38.133 9.2.1). No other 256-frame action was found in the UE loop or in the gNB schedulers. Check that decides it: one run `c2-mixed`, mode static, with `UE1_EXTRA='--disable-blind-search' UE2_EXTRA='--disable-blind-search'` (`upstream/oai/executables/nr-uesoftmodem.h:87`, `tools/lab-up.sh:97-101`); the stops at 2.585 s must stop. Lab change: needs Ali's decision; before any RAN run, check the handover (the RAN controller needs the neighbour measurement).
+   **Result of the check (runs of 9 Dec 21:08 to 21:25, evaluated on 18 Dec): confirmed.** `c2-mixed`, `static`, 140 s per run: with the blind search 54 to 55 UL stops above 15 ms per run, 2.56 s to 2.62 s apart (5 runs of 9 and 12 Dec); without it 0 stops in 3 of 3 runs. UL within 10 ms rises from 88.8 % to 94.2 % to 95.3 % to 99.2 %. In `ctrl-min` without the blind search (2 valid runs) the stops are also gone, and UL within 10 ms is 93.0 % to 93.5 % (with it: 85.8 % to 87.1 %). The final batches of phase 6 use the blind search, because the RAN controller needs the neighbour cells.
 3. Robot UL within 10 ms of `ctrl-min` 3 to 5 points below `static`. Cause: the detection time before each move. Seconds of robot traffic missed (sum of (100 % − share within 10 ms) per second, mean of 3 runs), `c2-mixed`: ctrl 18.9 s, static 12.2 s; of the difference of 6.7 s, 2.3 s are in 20 s to 27 s (robot on A behind the camera queue until the camera leaves at 23.1 s), 2.5 s in 50 s to 57 s (C1 detects the N9 delay, move at 53.1 s), 0.9 s in 80 s to 86 s (B full until the camera leaves at 82.1 s). `c2-protect`: 18.6 s against 11.7 s, the same three windows give 6.6 s. Outside these windows `ctrl-min` is the same as `static` within about 1 s. This is the cost of the 3 s detection (C2: 3 s window, 2 decisions; C1: 3 windows), the price for no false moves; no change proposed.
 4. `both_ok_pct` of the phase 0 s to 20 s is 94.7 % in `b0` and `ctrl-min` though nothing is limited. Cause: `Core/exp/lib/kpi_phases.py:159-160` puts a counter interval into the phase in which it starts; the interval 19.24 s to 20.25 s starts before the step at 20 s and already has 6.1 % camera loss. The whole-run value is not changed. Possible fix (not made): put an interval into the phase that holds its end, because the effect of a step comes after the step.
 
 ## 13. Edge cases not handled or not tested, and the tests
+
+Update of 18 Dec: most of these cases have runs since 9 Dec (`results/core-exp/`, mode `ctrl-min`, `CAM_RATE=4M`). "Both good" = share of seconds with both flows in target. The moves are counted in `decisions.csv`. `moves_cam` in `summary.csv` is one higher when UE1 ends on PSA-B, because the controller deletes its request at the end.
+
+| Edge case | Timeline | Valid runs | Both good | Result |
+|---|---|---|---|---|
+| UE2 moves to a full PSA | `e-ue2-into-full-b` | 3 of 4 | 84.8 % | UE2 moves at about 52 s, and UE1 leaves the full PSA 3 s later, as planned |
+| Failed trial of UE1, doubling of the block | `e-trial-fail` | 4 of 4 | 94.2 %, after the fix of 10 Dec 95.3 % | Before the fix UE2 moved too (2 moves); after it 0 moves of UE2 |
+| Both PSAs full for UE1 | `e-both-full` | 4 of 4 | 31.7 % | No PSA has room for UE1 from 40 s to 150 s, so no move can help. UE1 moves 5 times before the fix of 10 Dec, 3 times after it (as planned) |
+| Fault on the PSA of UE1 | `e-fault-ue1` | 3 of 3 | 94.6 % | Both UEs leave the PSA with the fault |
+| Long run with load steps | `e-long` | 3 of 4 | 55.4 to 55.6 % (`static` 53.0, `b0` 46.5) | Both PSAs are full for 240 s. UE1 moves 7 times, UE2 2 times. In the 240 s the tries of UE1 get rarer (block 60 s, then 120 s), as planned |
+| Load on and off every 3 s | `e-bursty` | 1 of 1 | 68.0 % (`static` 68.0, `b0` 67.5) | UE1 moves 3 times (the plan: at most 3), UE2 0 times. Each burst fills the PSA that UE1 uses, so the controller gives no gain |
+| UE1 below 100 packets per 3 s | `e-low-rate` | 0 of 3 (check V5) | - | No valid result. Still a limit of C2 |
+
+The table below is the state of 9 Dec, before these runs.
 
 | Edge case | State | Importance | Next step |
 |---|---|---|---|
@@ -207,4 +235,4 @@ Regression `c1-delay` with the 4 Mbit/s camera (`ctrl-min`, runs `-162224`, `-16
 | Loss before the PSA (N3, N9, radio), camera below 100 packets per 3 s | C2 does not see it (lab limit 7; section 4.2) | Low in this lab (no loss on these links; a small camera does not fill an exit) | Document only |
 | Robot-first move to an exit that is still full | Accepted by design (camera loss, PDB 300 ms) | Low | Seen in the timelines above when it happens |
 
-Other tests: `c1-mild` with the 4 Mbit/s camera; one long run (about 10 min) with several load steps to look for ping-pong; 5 or more runs per mode for the thesis statistics; `Core/ctrl/test/refactor_check.sh` after each controller change.
+Other tests: `c1-mild` with the 4 Mbit/s camera; one long run (done: `e-long`); 5 or more runs per mode for the thesis statistics (done for `c2-*`: section 11); `Core/ctrl/test/refactor_check.sh` after each controller change.

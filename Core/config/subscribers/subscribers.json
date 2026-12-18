@@ -1,0 +1,600 @@
+{
+ "policyData.ues.amData": [
+  {
+   "subscCats": [
+    "free5gc"
+   ],
+   "ueId": "imsi-208930000000001"
+  },
+  {
+   "subscCats": [
+    "free5gc"
+   ],
+   "ueId": "imsi-208930000000002"
+  }
+ ],
+ "policyData.ues.chargingData": [
+  {
+   "chargingMethod": "Offline",
+   "quota": "0",
+   "unitCost": "1",
+   "ueId": "imsi-208930000000001",
+   "servingPlmnId": "20893",
+   "snssai": "01010203",
+   "dnn": "",
+   "filter": ""
+  },
+  {
+   "snssai": "01010203",
+   "qosRef": {
+    "$numberInt": "1"
+   },
+   "filter": "10.150.0.2/32 5201-5202",
+   "chargingMethod": "Offline",
+   "ueId": "imsi-208930000000001",
+   "servingPlmnId": "20893",
+   "dnn": "internet",
+   "quota": "0",
+   "unitCost": "1"
+  },
+  {
+   "dnn": "",
+   "filter": "",
+   "chargingMethod": "Offline",
+   "quota": "0",
+   "unitCost": "1",
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893",
+   "snssai": "01010203"
+  },
+  {
+   "quota": "0",
+   "dnn": "internet",
+   "filter": "10.150.0.2/32 2112-2112",
+   "unitCost": "1",
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893",
+   "snssai": "01010203",
+   "qosRef": {
+    "$numberInt": "1"
+   },
+   "chargingMethod": "Offline"
+  }
+ ],
+ "policyData.ues.flowRule": [
+  {
+   "servingPlmnId": "20893",
+   "filter": "10.150.0.2/32 5201-5202",
+   "precedence": {
+    "$numberInt": "128"
+   },
+   "snssai": "01010203",
+   "dnn": "internet",
+   "qosRef": {
+    "$numberInt": "1"
+   },
+   "ueId": "imsi-208930000000001",
+   "flowDirection": "BIDIRECTIONAL"
+  },
+  {
+   "filter": "10.150.0.2/32 2112-2112",
+   "precedence": {
+    "$numberInt": "128"
+   },
+   "snssai": "01010203",
+   "dnn": "internet",
+   "qosRef": {
+    "$numberInt": "1"
+   },
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893",
+   "flowDirection": "BIDIRECTIONAL"
+  }
+ ],
+ "policyData.ues.qosFlow": [
+  {
+   "5qi": {
+    "$numberInt": "4"
+   },
+   "gbrUL": "5 Mbps",
+   "ueId": "imsi-208930000000001",
+   "dnn": "internet",
+   "qosRef": {
+    "$numberInt": "1"
+   },
+   "mbrUL": "20 Mbps",
+   "mbrDL": "40 Mbps",
+   "gbrDL": "10 Mbps",
+   "servingPlmnId": "20893",
+   "snssai": "01010203"
+  },
+  {
+   "mbrUL": "2 Mbps",
+   "mbrDL": "2 Mbps",
+   "gbrUL": "1 Mbps",
+   "gbrDL": "1 Mbps",
+   "ueId": "imsi-208930000000002",
+   "snssai": "01010203",
+   "5qi": {
+    "$numberInt": "82"
+   },
+   "servingPlmnId": "20893",
+   "dnn": "internet",
+   "qosRef": {
+    "$numberInt": "1"
+   }
+  }
+ ],
+ "policyData.ues.smData": [
+  {
+   "smPolicySnssaiData": {
+    "01010203": {
+     "snssai": {
+      "sst": {
+       "$numberInt": "1"
+      },
+      "sd": "010203"
+     },
+     "smPolicyDnnData": {
+      "internet": {
+       "dnn": "internet"
+      }
+     }
+    },
+    "01112233": {
+     "snssai": {
+      "sst": {
+       "$numberInt": "1"
+      },
+      "sd": "112233"
+     },
+     "smPolicyDnnData": {
+      "internet": {
+       "dnn": "internet"
+      }
+     }
+    }
+   },
+   "ueId": "imsi-208930000000001"
+  },
+  {
+   "smPolicySnssaiData": {
+    "01010203": {
+     "snssai": {
+      "sst": {
+       "$numberInt": "1"
+      },
+      "sd": "010203"
+     },
+     "smPolicyDnnData": {
+      "internet": {
+       "dnn": "internet"
+      }
+     }
+    },
+    "01112233": {
+     "snssai": {
+      "sst": {
+       "$numberInt": "1"
+      },
+      "sd": "112233"
+     },
+     "smPolicyDnnData": {
+      "internet": {
+       "dnn": "internet"
+      }
+     }
+    }
+   },
+   "ueId": "imsi-208930000000002"
+  }
+ ],
+ "subscriptionData.authenticationData.authenticationStatus": [
+  {
+   "nfInstanceId": "5ea1bcf7-1423-4ba6-8998-3e85cfb1187a",
+   "success": true,
+   "timeStamp": "2026-12-18T09:17:03.297541933+01:00",
+   "authType": "5G_AKA",
+   "servingNetworkName": "5G:mnc093.mcc208.3gppnetwork.org",
+   "ueId": "imsi-208930000000001"
+  },
+  {
+   "success": true,
+   "timeStamp": "2026-12-18T09:17:05.35302039+01:00",
+   "authType": "5G_AKA",
+   "servingNetworkName": "5G:mnc093.mcc208.3gppnetwork.org",
+   "ueId": "imsi-208930000000002",
+   "nfInstanceId": "5ea1bcf7-1423-4ba6-8998-3e85cfb1187a"
+  }
+ ],
+ "subscriptionData.authenticationData.authenticationSubscription": [
+  {
+   "authenticationManagementField": "8000",
+   "encOpcKey": "c42449363bbad02b66d16bc975d77cc1",
+   "ueId": "imsi-208930000000001",
+   "tenantId": "50dbc3db-5498-40e5-a6e9-3a5b38477285",
+   "authenticationMethod": "5G_AKA",
+   "encPermanentKey": "fec86ba6eb707ed08905757b1bb44b8f",
+   "sequenceNumber": {
+    "sqn": "000000000817"
+   }
+  },
+  {
+   "encPermanentKey": "fec86ba6eb707ed08905757b1bb44b8f",
+   "sequenceNumber": {
+    "sqn": "000000000807"
+   },
+   "authenticationManagementField": "8000",
+   "encOpcKey": "c42449363bbad02b66d16bc975d77cc1",
+   "ueId": "imsi-208930000000002",
+   "tenantId": "50dbc3db-5498-40e5-a6e9-3a5b38477285",
+   "authenticationMethod": "5G_AKA"
+  }
+ ],
+ "subscriptionData.authenticationData.webAuthenticationSubscription": [
+  {
+   "authenticationManagementField": "8000",
+   "ueId": "imsi-208930000000001",
+   "tenantId": "50dbc3db-5498-40e5-a6e9-3a5b38477285",
+   "authenticationMethod": "5G_AKA",
+   "permanentKey": {
+    "permanentKeyValue": "fec86ba6eb707ed08905757b1bb44b8f",
+    "encryptionKey": {
+     "$numberInt": "0"
+    },
+    "encryptionAlgorithm": {
+     "$numberInt": "0"
+    }
+   },
+   "sequenceNumber": "000000000023",
+   "milenage": {
+    "op": {
+     "encryptionAlgorithm": {
+      "$numberInt": "0"
+     },
+     "opValue": "",
+     "encryptionKey": {
+      "$numberInt": "0"
+     }
+    }
+   },
+   "opc": {
+    "encryptionKey": {
+     "$numberInt": "0"
+    },
+    "encryptionAlgorithm": {
+     "$numberInt": "0"
+    },
+    "opcValue": "c42449363bbad02b66d16bc975d77cc1"
+   }
+  },
+  {
+   "milenage": {
+    "op": {
+     "encryptionKey": {
+      "$numberInt": "0"
+     },
+     "encryptionAlgorithm": {
+      "$numberInt": "0"
+     },
+     "opValue": ""
+    }
+   },
+   "opc": {
+    "opcValue": "c42449363bbad02b66d16bc975d77cc1",
+    "encryptionKey": {
+     "$numberInt": "0"
+    },
+    "encryptionAlgorithm": {
+     "$numberInt": "0"
+    }
+   },
+   "authenticationManagementField": "8000",
+   "ueId": "imsi-208930000000002",
+   "tenantId": "50dbc3db-5498-40e5-a6e9-3a5b38477285",
+   "authenticationMethod": "5G_AKA",
+   "permanentKey": {
+    "permanentKeyValue": "fec86ba6eb707ed08905757b1bb44b8f",
+    "encryptionKey": {
+     "$numberInt": "0"
+    },
+    "encryptionAlgorithm": {
+     "$numberInt": "0"
+    }
+   },
+   "sequenceNumber": "000000000023"
+  }
+ ],
+ "subscriptionData.identityData": [
+  {
+   "ueId": "imsi-208930000000001",
+   "gpsi": "msisdn-0900000001"
+  },
+  {
+   "ueId": "imsi-208930000000002",
+   "gpsi": "msisdn-0900000002"
+  }
+ ],
+ "subscriptionData.provisionedData.amData": [
+  {
+   "ueId": "imsi-208930000000001",
+   "servingPlmnId": "20893",
+   "tenantId": "50dbc3db-5498-40e5-a6e9-3a5b38477285",
+   "gpsis": [
+    "msisdn-"
+   ],
+   "subscribedUeAmbr": {
+    "uplink": "1 Gbps",
+    "downlink": "2 Gbps"
+   },
+   "nssai": {
+    "defaultSingleNssais": [
+     {
+      "sst": {
+       "$numberInt": "1"
+      },
+      "sd": "010203"
+     }
+    ],
+    "singleNssais": [
+     {
+      "sd": "112233",
+      "sst": {
+       "$numberInt": "1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "gpsis": [
+    "msisdn-"
+   ],
+   "subscribedUeAmbr": {
+    "downlink": "2 Gbps",
+    "uplink": "1 Gbps"
+   },
+   "nssai": {
+    "defaultSingleNssais": [
+     {
+      "sd": "010203",
+      "sst": {
+       "$numberInt": "1"
+      }
+     }
+    ],
+    "singleNssais": [
+     {
+      "sst": {
+       "$numberInt": "1"
+      },
+      "sd": "112233"
+     }
+    ]
+   },
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893",
+   "tenantId": "50dbc3db-5498-40e5-a6e9-3a5b38477285"
+  }
+ ],
+ "subscriptionData.provisionedData.smData": [
+  {
+   "singleNssai": {
+    "sst": {
+     "$numberInt": "1"
+    },
+    "sd": "010203"
+   },
+   "dnnConfigurations": {
+    "internet": {
+     "pduSessionTypes": {
+      "defaultSessionType": "IPV4",
+      "allowedSessionTypes": [
+       "IPV4"
+      ]
+     },
+     "sscModes": {
+      "defaultSscMode": "SSC_MODE_1",
+      "allowedSscModes": [
+       "SSC_MODE_2",
+       "SSC_MODE_3"
+      ]
+     },
+     "5gQosProfile": {
+      "5qi": {
+       "$numberInt": "9"
+      },
+      "arp": {
+       "priorityLevel": {
+        "$numberInt": "8"
+       }
+      },
+      "priorityLevel": {
+       "$numberInt": "8"
+      }
+     },
+     "sessionAmbr": {
+      "uplink": "1000 Mbps",
+      "downlink": "1000 Mbps"
+     }
+    }
+   },
+   "ueId": "imsi-208930000000001",
+   "servingPlmnId": "20893"
+  },
+  {
+   "singleNssai": {
+    "sd": "112233",
+    "sst": {
+     "$numberInt": "1"
+    }
+   },
+   "dnnConfigurations": {
+    "internet": {
+     "pduSessionTypes": {
+      "defaultSessionType": "IPV4",
+      "allowedSessionTypes": [
+       "IPV4"
+      ]
+     },
+     "sscModes": {
+      "defaultSscMode": "SSC_MODE_1",
+      "allowedSscModes": [
+       "SSC_MODE_2",
+       "SSC_MODE_3"
+      ]
+     },
+     "5gQosProfile": {
+      "5qi": {
+       "$numberInt": "8"
+      },
+      "arp": {
+       "priorityLevel": {
+        "$numberInt": "8"
+       }
+      },
+      "priorityLevel": {
+       "$numberInt": "8"
+      }
+     },
+     "sessionAmbr": {
+      "uplink": "1000 Mbps",
+      "downlink": "1000 Mbps"
+     }
+    }
+   },
+   "ueId": "imsi-208930000000001",
+   "servingPlmnId": "20893"
+  },
+  {
+   "singleNssai": {
+    "sst": {
+     "$numberInt": "1"
+    },
+    "sd": "010203"
+   },
+   "dnnConfigurations": {
+    "internet": {
+     "pduSessionTypes": {
+      "defaultSessionType": "IPV4",
+      "allowedSessionTypes": [
+       "IPV4"
+      ]
+     },
+     "sscModes": {
+      "defaultSscMode": "SSC_MODE_1",
+      "allowedSscModes": [
+       "SSC_MODE_2",
+       "SSC_MODE_3"
+      ]
+     },
+     "5gQosProfile": {
+      "5qi": {
+       "$numberInt": "9"
+      },
+      "arp": {
+       "priorityLevel": {
+        "$numberInt": "8"
+       }
+      },
+      "priorityLevel": {
+       "$numberInt": "8"
+      }
+     },
+     "sessionAmbr": {
+      "downlink": "1000 Mbps",
+      "uplink": "1000 Mbps"
+     }
+    }
+   },
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893"
+  },
+  {
+   "dnnConfigurations": {
+    "internet": {
+     "sscModes": {
+      "defaultSscMode": "SSC_MODE_1",
+      "allowedSscModes": [
+       "SSC_MODE_2",
+       "SSC_MODE_3"
+      ]
+     },
+     "5gQosProfile": {
+      "5qi": {
+       "$numberInt": "8"
+      },
+      "arp": {
+       "priorityLevel": {
+        "$numberInt": "8"
+       }
+      },
+      "priorityLevel": {
+       "$numberInt": "8"
+      }
+     },
+     "sessionAmbr": {
+      "uplink": "1000 Mbps",
+      "downlink": "1000 Mbps"
+     },
+     "pduSessionTypes": {
+      "defaultSessionType": "IPV4",
+      "allowedSessionTypes": [
+       "IPV4"
+      ]
+     }
+    }
+   },
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893",
+   "singleNssai": {
+    "sst": {
+     "$numberInt": "1"
+    },
+    "sd": "112233"
+   }
+  }
+ ],
+ "subscriptionData.provisionedData.smfSelectionSubscriptionData": [
+  {
+   "subscribedSnssaiInfos": {
+    "01010203": {
+     "dnnInfos": [
+      {
+       "dnn": "internet"
+      }
+     ]
+    },
+    "01112233": {
+     "dnnInfos": [
+      {
+       "dnn": "internet"
+      }
+     ]
+    }
+   },
+   "ueId": "imsi-208930000000001",
+   "servingPlmnId": "20893"
+  },
+  {
+   "subscribedSnssaiInfos": {
+    "01010203": {
+     "dnnInfos": [
+      {
+       "dnn": "internet"
+      }
+     ]
+    },
+    "01112233": {
+     "dnnInfos": [
+      {
+       "dnn": "internet"
+      }
+     ]
+    }
+   },
+   "ueId": "imsi-208930000000002",
+   "servingPlmnId": "20893"
+  }
+ ]
+}

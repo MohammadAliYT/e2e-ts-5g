@@ -159,7 +159,7 @@ Conditions (Ali, 8 Dec):
 - Check the +5 ms prediction against the real `c1-mild` runs.
 - Code the change after the batch, in its own commit. Then a new batch on the same timelines: ctrl with the old rule, ctrl with the new rule, b0, static.
 
-Tuning set (the 643 good windows of section 7 and the C4 replay; script `minrule.py`): `c1-delay-ctrl-20261208-124912`, `c1-delay-b0-20261208-125213` (before the batch), and batch runs 1 to 5: `c1-delay-ctrl-20261208-135311`, `-135612`, `-135914`, `c1-delay-b0-20261208-140216`, `-140517`. The UL and DL tail values of section 7 also used `c1-delay-static-20261208-125516` (before the batch). Clean set: batch runs 6 to 27 (run 6, `c1-delay-b0-20261208-140818`, was not used for tuning either). The replay tool marks a tuning run with "T".
+Tuning set (the 643 good windows of section 7 and the C4 replay; script `tools/analysis/minrule.py`): `c1-delay-ctrl-20261208-124912`, `c1-delay-b0-20261208-125213` (before the batch), and batch runs 1 to 5: `c1-delay-ctrl-20261208-135311`, `-135612`, `-135914`, `c1-delay-b0-20261208-140216`, `-140517`. The UL and DL tail values of section 7 also used `c1-delay-static-20261208-125516` (before the batch). Clean set: batch runs 6 to 27 (run 6, `c1-delay-b0-20261208-140818`, was not used for tuning either). The replay tool marks a tuning run with "T".
 
 Replay rules: a window is judged if it ends between 6 s (the 5 s window is full) and the timeline end (120 s or 140 s; later seconds are the teardown). Windows from 1 s before to 7 s after a phase change or a move, and in a fault phase up to 7 s after its end, are not judged.
 

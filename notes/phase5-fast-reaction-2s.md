@@ -93,4 +93,4 @@ Without a handover (S4b, modes `none`, `set1`, `set5`), both settings give a wro
 - A replay keeps the recorded traffic. It cannot show the effect of a different move on the traffic.
 - The radio results are from few runs (5 valid S4b runs), so the numbers show a direction and not an exact rate.
 - C2 needs at least 100 packets in its window (`E2E_C2_MIN_PKTS`). With 2 s, UE1 must send about 0.5 Mbit/s before C2 can act, with 3 s about 0.3 Mbit/s (calculated from about 1200 bytes per packet).
-- The scripts for the replay on the RAN runs and for the false-alarm check are not in the repo yet.
+- The scripts for the replay on the RAN runs and for the false-alarm check are in `tools/analysis/` (`c1_on_ran.py`, `fast.py`, `c2fast.py`).

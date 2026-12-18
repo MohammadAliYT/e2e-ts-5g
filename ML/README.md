@@ -12,11 +12,13 @@ of the joint runner (`results/joint/`, columns in `Joint/exp/DATA.md`).
 | `dataset/kpi.py` | good or bad, for each second and UE (rule of `both_ok_pct`): target A | standard library |
 | `dataset/cause.py` | injected cause for each second and UE (none, radio, core, both): target B | standard library |
 | `dataset/features.py` | inputs: one row per UE and second, only values that a controller sees at that second | standard library |
-| `dataset/build.py` | training table from all valid runs of `summary.csv` | standard library |
+| `dataset/build.py` | training table from all valid runs of `summary.csv`, or from a list of runs (`--runs=FILE`) | standard library |
 | `train/train.py` | first models (LightGBM), split: leave one timeline out | `.venv` |
+| `dataset/table-0216-runs.txt` | the 550 runs of the table of `model-0216` | |
+| `train/oof_advice.py` | out-of-fold advice of each run, for the offline estimate of `joint-ml` (`REPLAY_ADVICE` of `Joint/ctrl/test/replay_joint.py`) | `.venv` |
 | `train/vs_rules.py` | warnings of the model (out-of-fold) against the moves of the rules | standard library |
 | `live/live_run.py` | live view of a running run (same attributes as `dataset/run.py`) | standard library |
-| `live/shadow.py` | shadow run in the lab: forecast each second, changes nothing | `.venv` |
+| `live/shadow.py` | shadow run in the lab: forecast each second, changes nothing. With `--advice`: the advisor of mode `joint-ml`, started by `Joint/exp/joint-run.sh`, writes `ml_advice.csv` into the run folder | `.venv` |
 | `live/parity.py` | after a shadow run: live inputs and forecasts against offline | `.venv` |
 | `live/replay_files.py` | test of `shadow.py` without the lab: writes a recorded run again in real time | standard library |
 | `replay/advice.py` | offline replay with and without the ML advice, step 1: advice files (lab model, held-out models, perfect forecast) | `.venv` |
@@ -25,7 +27,8 @@ of the joint runner (`results/joint/`, columns in `Joint/exp/DATA.md`).
 | `timelines/gen.py` | random timelines `ml-rNN.txt` for new runs, `index.csv` (episodes), `split.json` (training and held-out timelines) | standard library |
 | `timelines/batch.sh` | copies the timelines to `Joint/exp/scenarios/` and starts `Joint/exp/batch.sh` (modes none and joint-new, `RAW_LOG=1`) | bash, sudo |
 | `test/test_kpi.py` | check: the seconds of `kpi.py` give `both_ok_pct` of `summary.csv` for each valid run | standard library |
-| `data/` | generated tables and scores (not in git) | |
+| `data/model-0216/` | the model of `joint-ml` (in git) | |
+| `data/` | all other tables, models and scores (not in git) | |
 | `.venv/` | virtual environment (not in git), packages in `requirements.txt` | |
 
 The `dataset/` modules use only the standard library, so a controller can use the same feature code later.
@@ -35,12 +38,25 @@ The `dataset/` modules use only the standard library, so a controller can use th
 ```bash
 cd ~/e2e-ts-5g
 python3 -m venv ML/.venv && ML/.venv/bin/pip install -r ML/requirements.txt   # once
-python3 ML/test/test_kpi.py                          # expected: "416 runs, 0 differ" (number grows with the runs)
+python3 ML/test/test_kpi.py                          # expected: "1052 runs, 0 differ" (18 Dec; the number grows with the runs)
 python3 ML/dataset/build.py ML/data/table.csv --jobs=8
 ML/.venv/bin/python ML/train/train.py ML/data/table.csv   # scores also in ML/data/scores/scores.json
 ML/.venv/bin/python ML/train/train.py ML/data/table.csv --drop s_on_du,ho_count --out ML/data/scores-nohist --save ML/data/model
 python3 ML/train/vs_rules.py ML/data/table.csv ML/data/scores-nohist/oof_a.csv [--alarm base_alarm]
 ```
+
+### The model of `joint-ml`: `model-0216`
+
+The table has 106 MB and is not in git. These commands make the table, the scores and the model again with the same bytes (checked on 18 Dec 2026). They need the 550 run folders in `results/joint/`:
+
+```bash
+python3 ML/dataset/build.py ML/data/table-0216.csv --jobs=8 --runs=ML/dataset/table-0216-runs.txt   # expected: "550 runs, 167748 rows, 105 columns"
+ML/.venv/bin/python ML/train/train.py ML/data/table-0216.csv --drop s_on_du,ho_count --out ML/data/scores-0216b --save ML/data/model-0216
+```
+
+SHA-256 of the table: `ed960aff43f4056c62b2ca771beb98e8f50864f43296ee62182e03d392219faa`. In `meta.json` only the name of the table can differ. `meta.json` in git names `table-raw.csv`: the same rows with 15 more inputs (`r_*`), which were left out with `--drop`.
+
+### Shadow run
 
 Shadow run in the lab (no sudo, start it before the runs, stop it after the batch):
 

@@ -1,6 +1,6 @@
 # Phase 6: joint RAN and core controller (design note)
 
-Status: 18 Dec 2026. The final batch with all modes and one code version is done (section 5.3); use it for the thesis. Two rules added on 16 and 17 Dec: C3 for UE1 and the fast SNR check "a2" (section 3.8). a2 is on by default in `joint-new` since 17 Dec 12:45. The batch of 16 and 17 Dec is done (section 5.2). The ML part is in `notes/phase7-ml-controller.md`.
+Status: 18 Dec 2026. The final batch with all modes and one code version is done (section 5.3); use it for the thesis. Two rules added on 16 and 17 Dec: C3 for UE1 and the fast SNR check "a2" (section 3.8). a2 is on by default in `joint-new` since 17 Dec 12:23 (git 3590b39), before the first run of the final batch (12:36). The batch of 16 and 17 Dec is done (section 5.2). The ML part is in `notes/phase7-ml-controller.md`.
 
 Status of 15 Dec: the batch of 14 and 15 Dec is done (section 5.1): tests 6 to 10 with 5 valid runs in each mode, and runs of `joint-new` with one rule off. State of 13 Dec: the four pilots passed (section 7), the joint runner works in all five modes (section 8), the echo rule passed its first lab run (section 3.4), and the joint control loop passed tests 1 to 5 in the lab with the new rules (sections 3.5 to 3.7, results in section 4): test 5 three times, the others once. The joint code is in its own folder `Joint/ctrl`, and `Core/ctrl` is the version of git c714a6c. Tests 6 to 10 had no lab run yet. "(Ali)" = decided by Ali on 12 Dec or, with the date, on 13 Dec. "(proposal)" = needs a decision from Ali. "Hypothesis" = not verified; the check is named.
 
@@ -29,7 +29,7 @@ Names: UE1 = video-like upload (5QI 4, "cam" in the code). UE2 = one small packe
    | S1, RAN controller or Set-1 | 3 of 10 |
    | `idle`, cross links 10 dB, UE1 8 Mbit/s | 1 of 1 |
 
-   Method: minimum rule with 3 windows; the reference is the first 10 s (S4b, S1) or 20 s (`idle`). The replay scripts are not in the repo yet. More results, also with a 2 s reaction: `notes/phase5-fast-reaction-2s.md`.
+   Method: minimum rule with 3 windows; the reference is the first 10 s (S4b, S1) or 20 s (`idle`). Script: `tools/analysis/c1_on_ran.py`. More results, also with a 2 s reaction: `notes/phase5-fast-reaction-2s.md`.
 2. Hypothesis: the core controller then moves UE2 back and forth, because rule C4 (return) sees that PSA-A is good after 10 s. Check: the mode "both separately" in test 2. In pilot P1 (one run) no wrong PSA change happened, but C1 counted 3 bad seconds in a row at 9 to 11 s. It did not move UE2 only because of the calibration of the first 20 s.
    Result of 13 Dec (joint runner, mode "both separately", one run each, both valid): the wrong moves are real. The echo time was normal at both wrong moves, so only the radio was bad.
 
@@ -39,7 +39,7 @@ Names: UE1 = video-like upload (5QI 4, "cam" in the code). UE2 = one small packe
    | `radio-then-core-both-20261213-162058` | UE2 to PSA-B at 32.1 s (C1), 12 s before the handover at 44.4 s. Back at 45.1 s (C4), 0.7 s after the handover | UE2 UL within 10 ms: 50 % before the move (28 to 32 s), 53 % after it (32 to 44 s), 97 % after the handover (60 to 80 s) |
 
    P1 had the same events and no wrong move. Thus the result of "both separately" changes from run to run, and one run per test is not sufficient.
-3. The radio values alone do not give the cause. In the S4b runs with the UE2 flow, the UL SNR was below 12 dB in 792 of 796 bad seconds of UE2, but also in 611 of 1709 good seconds. Thus the controller also needs the delay of the core alone (section 3.2).
+3. The radio values alone do not give the cause. In the S4b runs with the UE2 flow, the UL SNR was below 12 dB in 792 of 796 bad seconds of UE2, but also in 611 of 1709 good seconds. Thus the controller also needs the delay of the core alone (section 3.2). (No script in the repo gives these counts; calculate them again before you use them in the thesis.)
 
 ## 3. Controller
 
@@ -326,12 +326,12 @@ Limits:
 | Switch | Rule | Reason |
 |---|---|---|
 | `E2E_UE1_C3` (Ali, 16 Dec) | UE1 leaves a PSA that gets none of its packets at the DN while all echoes of that PSA of the last 3 s are lost, in 2 windows in a row. Target: the other PSA, only if its echo is not lost too. The dead PSA is blocked for `fail_block_s` (`joint_rules/core_rules.py`) | The core rules have C3 only for UE2, and C2 of UE1 needs packets into the PSA. Thus a cut N9 was not seen: `ml-r19` in `joint-new`, UE1 on PSA-B with N9 cut, 100 % loss for 21 s |
-| `E2E_LATE_SNR_FAST` with `E2E_LATE_DROP_DB=99` ("a2", Ali, 16 Dec) | Condition 3 of the late handover (`E2E_EARLY_HO`, section 3.6) uses the UL SNR of the last second, not the median of 5 s (`joint_rules/late.py`). With `LATE_DROP_DB=99` the second part of the condition (a fall of 6 dB in 3 s) is off | OAI already averages the SNR (`nr_mac_pc_snr`, factor 0.975 per reception), and the median of 5 s comes on top. In the 128 late handovers of the valid `joint-new` runs, the 1 s SNR fell by 6 dB a median of 5 s before the move |
+| `E2E_LATE_SNR_FAST` with `E2E_LATE_DROP_DB=99` ("a2", Ali, 16 Dec) | Condition 3 of the late handover (`E2E_EARLY_HO`, section 3.6) uses the UL SNR of the last second, not the median of 5 s (`joint_rules/late.py`). With `LATE_DROP_DB=99` the second part of the condition (a fall of 6 dB in 3 s) is off | OAI already averages the SNR (`nr_mac_pc_snr`, factor 0.975 per reception), and the median of 5 s comes on top. In the 128 late handovers of the valid `joint-new` runs, the 1 s SNR fell by 6 dB a median of 5 s before the move (no script in the repo gives these two values) |
 
 Results:
 
 - `E2E_UE1_C3`: replay of the 220 valid `joint-new` runs before it: the rule acts only in the 2 `ml-r19` runs. Lab test of 16 Dec (9 valid runs): `ml-r19` 84.7 to 93.7 % "both good", UE1 back on PSA-A 4.6 to 6.2 s after the cut. On in `joint-new` since 16 Dec 13:00 (git f6c1398).
-- a2: +0.9 points "both good" against `joint-new` over 14 timelines (section 5.2). On by default in `joint-new` and `joint-ml` since 17 Dec 12:45 (Ali, git 3590b39). Since then the modes `joint-new-a2` and `joint-ml-a2` have the same switches as `joint-new` and `joint-ml`. They stay as names of the runs of 16 and 17 Dec. Each run writes its switches to `controller-settings.txt` (`late_snr_fast`), so older `joint-new` runs stay separable.
+- a2: +0.9 points "both good" against `joint-new` over 14 timelines (section 5.2). On by default in `joint-new` and `joint-ml` since 17 Dec 12:23 (Ali, git 3590b39). Thus all runs of the final batch (from 12:36, section 5.3) have it. Since then the modes `joint-new-a2` and `joint-ml-a2` have the same switches as `joint-new` and `joint-ml`. They stay as names of the runs of 16 and 17 Dec. Each run writes its switches to `controller-settings.txt` (`late_snr_fast`), so older `joint-new` runs stay separable.
 
 ## 4. Tests (Ali)
 
@@ -476,6 +476,8 @@ Limits:
 
 `Joint/exp/batch.sh`, 16 Dec 23:32 to 17 Dec 09:50 (rounds 1 to 3 of 4, stopped by `END_BY`), git f6c1398 with the uncommitted modes of git 52d600a. On 17 Dec: 6 runs of `ml-r05` in `joint-ml-a2` (test of the OMP fix, below) and 4 runs to fill the gaps (11:55 to 12:11). 14 timelines: tests 2 and 6 to 10, `joint-story`, `radio-then-core` and the random timelines `ml-r05`, `ml-r13`, `ml-r18`, `ml-r20`, `ml-r29`, `ml-r30` (the test timelines of the ML split; the lab model also learned on them, phase 7 note, section 11.3). `joint-ml-a2` = `joint-new-a2` with the advice of the ML model (phase 7 note, section 11).
 
+Programs: this batch used the CU and the UE program of the lab (`SRB1_LIMIT_MS=0`, `UE_FIX=0`), in all modes. Sections 5.1 and 5.3 used the variant programs (CU with the SRB1 limit of 100 ms, `UE_FIX=1`). Thus compare the modes inside this section only, not its values with those of sections 5.1 and 5.3.
+
 Validity: `joint-new` 41 of 47 runs valid, `joint-new-a2` 42 of 54, `joint-ml-a2` 46 of 75. Causes: rt below 0.98 (V6) 23 (20 in `joint-ml-a2`), V14 14, no neighbour cell in the report at the start 10.
 
 rt of `joint-ml-a2`: 19 of its 20 V6 fails were in the first 10 s rt window, which holds the start of the ML advisor. Mean of the first window: 0.9805 against 0.9899 in `joint-new`. After it, the lowest rt was the same in both modes (0.985). Cause: the start of the advisor (`import lightgbm`, `numpy`) used 2.7 s CPU in 0.4 s, because libgomp starts one thread per CPU that spin-waits (GNU libgomp manual, `OMP_NUM_THREADS`, `OMP_WAIT_POLICY`, `GOMP_SPINCOUNT`). With `OMP_NUM_THREADS=1`: 0.36 s CPU, the same forecasts (`ML/live/shadow.py` predicts with `num_threads=1`). Fix in the runner (git 52d600a). Lab test of 17 Dec (`ml-r05`, 6 runs): no V6 fail (before: 6 of 8), first window 0.987 to 0.992.
@@ -511,6 +513,19 @@ Result:
 ### 5.3 Final batch of 17 and 18 Dec: all modes, one code version
 
 `Joint/exp/batch.sh`, 17 Dec 12:36 to 18 Dec 09:21, git 9024600 for all runs. 14 timelines (as section 5.2), 7 modes, 3 rounds. `joint-new` and `joint-ml` have a2 (they have the same switches as `joint-new-a2` and `joint-ml-a2` in section 5.2). `joint` does not have the new rules and a2.
+
+Programs: the CU with the SRB1 limit of 100 ms and the UE with `oai-ue-dl-type-order.patch`, as in section 5.1 and not as in section 5.2. The defaults of the runner are the lab programs, so the two settings must be in the command:
+
+```bash
+tools/build-cu-variant.sh oai-cu-srb1-sn-log.patch oai-cu-srb1-reorder-limit.patch srb1limit
+TARGET=nr-uesoftmodem tools/build-cu-variant.sh oai-ue-dl-type-order.patch uefix
+cp ML/timelines/ml-r*.txt Joint/exp/scenarios/      # the copies of the random timelines are not in git
+sudo -v && sudo env END_BY="2026-12-18 11:30" UE_FIX=1 SRB1_LIMIT_MS=100 ROUNDS=3 MODES="none ran core both joint joint-new joint-ml" \
+  TESTS="t6-core-then-radio t7-both-at-once ml-r20 joint-story radio-then-core t2-uplink-breaks ml-r05 ml-r13 ml-r18 ml-r29 ml-r30 t8-core-in-handover t9-walk-psa-full t10-cell-and-psa-full" \
+  Joint/exp/batch.sh
+```
+
+Tables of this section: `python3 -I tools/analysis/joint_tables.py 5.3` (also `5.1`, `5.2`).
 
 Validity: 338 runs, 293 valid. Each timeline has 3 valid runs in each mode, but `joint-story` in `both` has 2 (3 invalid tries in round 1). Causes of the 45 invalid runs: no neighbour cell in the report at the start 23, V14 18, rt below 0.98 (V6) 2, V6 and V14 1, xApp stopped 1. No run of `joint-ml` failed V6 (48 runs), so the fix `OMP_NUM_THREADS=1` works.
 
@@ -548,8 +563,8 @@ Validity: 338 runs, 293 valid. Each timeline has 3 valid runs in each mode, but 
 
 **The two bad runs of `joint-ml`.** They cause the low mean of `joint-ml`: without them it is 95.0 %. Both are faults of the OAI software and not decisions of the ML advice. The runs are valid, so they stay in the table.
 
-1. `radio-then-core-joint-ml-20261218-043527` (15.3 %): the late handover of UE2 to DU1 at 27.1 s failed. UE2 applied the handover command in the MAC and then, about 0.15 ms later, processed a MIB of the old cell (PCI 1) that was still on its way. `handle_bcch_bch` (`NR_IF_Module.c:116`) writes the PCI of each MIB into the MAC, and `nr_rrc_mac_config_req_mib` (`config_ue.c:1270-1272`) starts the random access only if this PCI is the PCI of the target cell. Thus UE2 synchronized to DU1 but sent no preamble, and T304 ended after 2 s. UE2 then started more than 380 re-establishments at DU2, and DU2 detected no preamble. The cause of this second part is not known. In all kept runs (1519 handovers with a UE log) this is the only handover without a random access. In 4 other handovers the late MIB came before the MAC had the handover command, and the random access started normally.
-2. `t8-core-in-handover-joint-ml-20261218-080803` (34.6 %): UE2 lost its link at 30.6 s, 0.6 s after the step of the path loss ("max RETX reached on SRB 1"). The controller had not made a move yet. UE2 made a re-establishment at DU1. After it, the UL HARQ processes of DU1 and UE2 did not agree (32,242 lines "Unexpected ULSCH HARQ PID" in `du1.log`), and the UL was bad until the handover to DU2 at 112 s. 13 runs of the batch had a re-establishment that the CU accepted, and 3 of them had many of these lines: this run, `ml-r30-core-20261217-173724` (26.0 %) and `ml-r30-none-20261218-071631` (90.0 %). The other two are without ML. The cause is not known.
+1. `radio-then-core-joint-ml-20261218-043527` (15.3 %): the late handover of UE2 to DU1 at 27.1 s failed. UE2 applied the handover command in the MAC and then, about 0.15 ms later, processed a MIB of the old cell (PCI 1) that was still on its way. `handle_bcch_bch` (`NR_IF_Module.c:116`) writes the PCI of each MIB into the MAC, and `nr_rrc_mac_config_req_mib` (`config_ue.c:1270-1272`) starts the random access only if this PCI is the PCI of the target cell. Thus UE2 synchronized to DU1 but sent no preamble, and T304 ended after 2 s. UE2 then started more than 380 re-establishments at DU2, and DU2 detected no preamble. The cause of this second part is not known. In all kept runs (1519 handovers with a UE log; no script in the repo gives this count) this is the only handover without a random access. In 4 other handovers the late MIB came before the MAC had the handover command, and the random access started normally.
+2. `t8-core-in-handover-joint-ml-20261218-080803` (34.6 %): UE2 lost its link at 30.6 s, 0.6 s after the step of the path loss ("max RETX reached on SRB 1"). The controller had not made a move yet. UE2 made a re-establishment at DU1. After it, the UL HARQ processes of DU1 and UE2 did not agree (32,242 lines "Unexpected ULSCH HARQ PID" in `du1.log`), and the UL was bad until the handover to DU2 at 112 s. 13 runs of the batch had a re-establishment that the CU accepted (no script in the repo gives this count), and 3 of them had many of these lines: this run, `ml-r30-core-20261217-173724` (26.0 %) and `ml-r30-none-20261218-071631` (90.0 %). The other two are without ML. The cause is not known.
 
 Result:
 
@@ -642,7 +657,7 @@ P3: the rise is 10 ms and not 20 ms because the delay filter matches destination
 3. Done: joint runner and logging, with the data dictionary, one run in each of the five modes.
 4. Done: copy of the radio rules, echo rule, joint control loop (sections 3.4, 3.5).
 5. Done: joint controller, one pilot run of each test (tests 6 to 10: 14 Dec).
-6. Comparison batch (`Joint/exp/batch.sh`). Done: tests 6 to 10 and the runs with one rule off (14 and 15 Dec, section 5.1). The batch of tests 1 to 5 (13 and 14 Dec) is not in this note yet. Runs of mode `joint-new` before 13 Dec 19:50 have the rules of section 3.6 only and must not be averaged with the later ones. Random timelines for the ML data.
+6. Comparison batch (`Joint/exp/batch.sh`). Done: tests 6 to 10 and the runs with one rule off (14 and 15 Dec, section 5.1). The batch of tests 1 to 5 (13 Dec 22:27 to 14 Dec 08:31, all 6 modes, 151 of 170 runs valid, git 7782475 with uncommitted changes, programs of the lab) is not evaluated in this note. Its rows are in `results/joint/summary.csv`. Do not average it with sections 5.1 to 5.3: the rules and the programs are older. Runs of mode `joint-new` before 13 Dec 19:50 have the rules of section 3.6 only and must not be averaged with the later ones. Random timelines for the ML data.
 7. Done: study of the logs, choice of the ML model, mode `joint-ml` (phase 7 note).
 8. Done: C3 for UE1 and a2 (section 3.8), batch of 16 and 17 Dec (section 5.2).
 9. Done: final batch of 17 and 18 Dec, all modes (section 5.3).

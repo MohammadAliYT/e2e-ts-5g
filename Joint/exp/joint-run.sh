@@ -14,14 +14,14 @@
 #             new rules of 13 Dec (E2E_EARLY_HO, E2E_FAST_PSA, E2E_ECHO_RETURN, and from 20:00 on E2E_NOISE_BLOCK and
 #             E2E_RADIO_C3, from 21:00 on E2E_SHARE_DU; from 14 Dec 15:00 on E2E_TARGET_CHECK; from 16 Dec 13:00 on
 #             E2E_UE1_C3: replay of the 220 joint-new runs before it, same decisions in 218, the other 2 are ml-r19;
-#             from 17 Dec 12:45 on E2E_LATE_SNR_FAST=on E2E_LATE_DROP_DB=99 (a2, Ali 17 Dec: night batch of 16/17 Dec,
+#             from 17 Dec 12:23 on E2E_LATE_SNR_FAST=on E2E_LATE_DROP_DB=99 (a2, Ali 17 Dec: night batch of 16/17 Dec,
 #             +0.9 points "both good" against joint-new over 14 timelines; joint-ml also from then on);
 #             Joint/ctrl/jconfig.py). Each run records the switches in controller-settings.txt. joint-ml (Ali, 16 Dec): joint-new with E2E_ML_ADVICE=on. The runner also starts the ML
 #             advisor (ML/live/shadow.py --advice, model ML_MODEL); it writes ml_advice.csv and ml/ in the run folder.
 #             joint-new-a2 (Ali, 16 Dec): joint-new with E2E_LATE_SNR_FAST=on E2E_LATE_DROP_DB=99: the late handover uses the UL SNR
 #             of the last second, not the median of 5 s (Joint/ctrl/joint_rules/late.py, variant A2 of the offline replay).
 #             joint-ml-a2 (Ali, 16 Dec): joint-ml and joint-new-a2 together (variant B), with the advisor as in joint-ml.
-#             Since 17 Dec 12:45 joint-new-a2 = joint-new and joint-ml-a2 = joint-ml (kept for the runs of 16/17 Dec).
+#             Since 17 Dec 12:23 joint-new-a2 = joint-new and joint-ml-a2 = joint-ml (kept for the runs of 16/17 Dec).
 #   ML_MODEL  model folder for joint-ml and joint-ml-a2 (default ML/data/model-0216). Needs ML/.venv (ML/README.md).
 #   RUNS      valid runs per mode (default 1). An invalid run is repeated, at most MAX_RETRY more runs (default 2).
 #   CAM_RATE_MBIT   upload of UE1 (default 1; until 13 Dec 17:30 it was 4. With 4 the UL of UE2 is already weak before the first event)

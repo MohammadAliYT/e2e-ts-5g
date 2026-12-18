@@ -47,7 +47,7 @@ Abbreviations: AM = acknowledged mode, BLER = block error rate, BSR = buffer sta
 | `phr_db` | dB | power headroom: power that the UE has left | as above |
 | `dl_harq_err`, `ul_harq_err` | count | blocks lost after all repetitions | as above |
 
-`ran_state.csv`, each second, one row per UE: medians of the same values and `ho_count` (handovers), `s_on_du` (s on the serving DU). `ran_decide.csv`: only in the modes `ran`, `both`, `joint` and `joint-new`; input, rule, action and reason of each handover decision. In the modes `joint` and `joint-new` the joint controller writes it (`Joint/ctrl/handover.py`): fewer input columns, and `t_ctrl` = time of the decision. `blocked_by` then also shows the order of the moves. `xapp.log`: commands and confirmations (`[act]` lines). Since 13 Dec 19:50, modes `joint` and `joint-new`: `noise_du1`, `noise_du2` (dB), the uplink noise of each DU (`PRACH I0` of `nrL1_stats.log`, `Joint/ctrl/noise.py`); empty = no value younger than 5 s.
+`ran_state.csv`, each second, one row per UE: medians of the same values and `ho_count` (handovers), `s_on_du` (s on the serving DU). `ran_decide.csv`: only in the modes `ran`, `both` and all joint modes (`joint`, `joint-new`, `joint-ml`, `joint-new-a2`, `joint-ml-a2`); input, rule, action and reason of each handover decision. In the joint modes the joint controller writes it (`Joint/ctrl/handover.py`): fewer input columns, and `t_ctrl` = time of the decision. `blocked_by` then also shows the order of the moves. `xapp.log`: commands and confirmations (`[act]` lines). Since 13 Dec 19:50, joint modes: `ran_decide.csv` also has `noise_du1`, `noise_du2` (dB), the uplink noise of each DU (`PRACH I0` of `nrL1_stats.log`, `Joint/ctrl/noise.py`; the folder keeps the last state of this file as `du1-nrL1_stats.log` and `du2-nrL1_stats.log`); empty = no value younger than 5 s.
 
 ### 2.1 Radio, each report (10 ms), only with `RAW_LOG=1`
 
@@ -102,8 +102,23 @@ Names `aggr` = sum since the UE came to this DU. Take the difference of two rows
 | `queue.csv` | `t`, `exit`, `dir`, `qdisc`, `packets`, `drops`, `backlog_bytes`, `backlog_packets` | count, byte | 1 s. Queue of the N6 link. `ul` = to the DN, `dl` = from the DN. `packets` and `drops` count from the moment when the limit was set. `qdisc` = `none`: no limit, thus no queue, and the values are empty |
 | `counters.csv` | `<ue>_<ul/dl>_<a/b>` | packets since the start | 1 s. Counted at the DN |
 | `counters.csv` | `cam_psa_a/b`, `rob_psa_a/b` | packets since the start | 1 s. UL packets of UE1 and UE2 into each PSA, before the queue. Difference to the DN counter = loss behind the PSA |
-| `decisions.csv` | see `Core/ctrl/decision_log.py`; in the modes `joint` and `joint-new` also the last echo of each PSA and its reference (`Joint/ctrl/joint_ctrl.py`) | | 1 s, one row per UE, in all modes. In the modes `none` and `ran` the action is always `STAY` (policy `stay`), and the rule counts stay 0 |
+| `decisions.csv` | see `Core/ctrl/decision_log.py`; in the joint modes also the last echo of each PSA and its reference (`Joint/ctrl/joint_ctrl.py`) | | 1 s, one row per UE, in all modes. In the modes `none` and `ran` the action is always `STAY` (policy `stay`), and the rule counts stay 0 |
 | `ctrl-ti.log` | time, request, UE, answer | | per PSA change request |
+
+### 3.1 ML advice, only in the modes `joint-ml` and `joint-ml-a2`
+
+`ml_advice.csv`, one row per UE and second, written by the advisor (`ML/live/shadow.py --advice`) and read by the joint controller:
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `sec` | epoch s | second of the forecast |
+| `ue` | | 1 or 2 |
+| `alarm` | 0, 1 | 1 = warning: the UE is probably bad in the next 3 s |
+| `cause` | | forecast of the cause: `none`, `radio`, `core`, `both` |
+| `p_a` | 0 to 1 | output of the model for the warning |
+| `t_done` | epoch s | time at which the forecast was ready. The controller does not use a row that came after its decision |
+
+`ml/ml_shadow.csv`: the same with the threshold (`thr`), the shares of the 4 causes and the computing time. `ml/ml_features.csv`: all inputs of the model. `ml.log`: start and end of the advisor.
 
 ## 4. Traffic
 
@@ -123,7 +138,7 @@ Names `aggr` = sum since the UE came to this DU. Take the difference of two rows
 
 | File | Content |
 |---|---|
-| `settings.txt` | timeline, mode, git revision, load, start values, CU program (`CU_BIN`, `CU_SHA256`) and its limit for SRB1 (`SRB1_LIMIT_MS`, 0 = none), UE program (`UE_BIN`, `UE_SHA256`; `UE_FIX` 1 = with oai-ue-dl-type-order.patch), `t0`, `tend`, `RAW_LOG` (1 = section 2.1 files saved), `xapp_cpu_s` (CPU time of the xApp, s, from its start to the end of the timeline). Runs without these lines used the CU and the UE program of the lab |
+| `settings.txt` | timeline, mode, git revision, load, start values, CU program (`CU_BIN`, `CU_SHA256`) and its limit for SRB1 (`SRB1_LIMIT_MS`, 0 = none), UE program (`UE_BIN`, `UE_SHA256`; `UE_FIX` 1 = with oai-ue-dl-type-order.patch), `t0`, `tend`, `RAW_LOG` (1 = section 2.1 files saved), `ML_MODEL` (model folder, only `joint-ml` and `joint-ml-a2`), `xapp_cpu_s` (CPU time of the xApp, s, from its start to the end of the timeline). Runs without these lines used the CU and the UE program of the lab |
 | `controller-settings.txt` | all values that both controllers really used |
 | `valid.txt` | one line per check. `FAIL` or `INVALID` in a line = the run does not count |
 | `rt.txt` | rt each 10 s |

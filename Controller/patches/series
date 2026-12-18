@@ -6,6 +6,13 @@
 # FlexRIC patches: in upstream/oai/openair2/E2AP/flexric (its own git repository), git apply <patch>
 # Check first with: git apply --check <patch>
 #
+# Variants: these five OAI patches are NOT in the lab tree and not in the list below. tools/build-cu-variant.sh builds them into
+# separate programs in build/cu-variant/ (each one applies on top of the list below, checked 18 Dec 2026):
+#   oai-cu-srb1-sn-log.patch, oai-cu-srb1-reorder-limit.patch   CU "srb1limit" (SRB1_LIMIT_MS=100 in Joint/exp/joint-run.sh)
+#   oai-ue-dl-type-order.patch                                  UE "uefix" (UE_FIX=1)
+#   oai-du-harq-log.patch, oai-ue-harq-log.patch                log only, for the search of a fault
+# The batches of phase 6 sections 5.1 and 5.3 use srb1limit and uefix, the batch of section 5.2 does not.
+#
 # OAI
 oai-cu-rc-msg-copy-ueid.patch
 oai-gnb-pusch-reserved-prbs.patch

@@ -7,7 +7,7 @@ Abbreviations: UE = user equipment, DU = distributed unit, CU = central unit, UL
 
 - Lab: OAI w46 (cb98db5) with the patches in `Controller/patches/`, 2 DUs and 1 CU, co-channel, 2 UEs, RFsim hub (`tools/rfsim-hub`). The lab setup did not change (decision D12).
 - Runner: `tools/scenario.sh`, one fresh lab start per run. One line per run in `results/scenario/summary.csv`; the logs of each run are in `results/scenario/<scenario>-<mode>-<time>/`.
-- Build: all runs of S1, S2, S4, S4b, S5 and S6 use git c03a064 (5 Dec, 13:24 and later). S3 uses c2bc6c2 (5 Dec, 12:13 and later). Older runs (pilots) are not in the tables.
+- Build: all runs of S1, S2, S4, S4b, S5 and S6 use git c03a064 (5 Dec, 13:24 and later). S3 uses c2bc6c2 (5 Dec, 12:13 and later). All these runs (162 and 10) have "+ uncommitted changes" in `settings.txt`, so git does not prove their exact code. Older runs (pilots) are not in the tables.
 - Modes:
   - `decide`: the UE sends A3 reports to the CU, the CU does not hand over, the controller rules decide (coverage, degradation, load report).
   - `decide-base`: as `decide`, load rule off (`E2E_LOAD=0`).
@@ -16,7 +16,7 @@ Abbreviations: UE = user equipment, DU = distributed unit, CU = central unit, UL
   - `none` (B0): no A3 report configuration, no handover.
 - Valid run (D11, item 27 of the test plan): the lab start passed, both UEs reported their neighbour cell within 20 s (not in `none`), 3 E2 setups at the RIC, and hub rt ≥ 0.98. Only the rt values whose 10 s interval ends at or before the timeline end count (rule of 6 Dec, set before the new numbers were looked at). This rule changes only S3 `decide` (2 → 4 valid runs of 7, section 4). `summary.csv` still shows the old flag for these 2 runs.
 - Target: 5 valid runs per scenario and mode. Some groups have 4 or 6 (rt drops, neighbour not reported).
-- Values come from `tools/batch-summary.py` (`python3 -I tools/batch-summary.py 20261205-1324`, for S3 `20261205-1213 s3`). Gap = longest time without a ping reply (ping every 0.2 s), about the interruption time. Drops = "Initiating RRC re-establishment" lines in the UE log (one lost UE gives many attempts).
+- Values come from `tools/batch-summary.py` (`python3 -I tools/batch-summary.py 20261205-1324`, for S3 `20261205-1213 s3`). The script has a start time but no end time. Since the batch of section 8, the first command also counts the runs of 6 Dec, 12:15 and later, in S1, S2 and S4b. The tables below do not have these runs. Gap = longest time without a ping reply (ping every 0.2 s), about the interruption time. Drops = "Initiating RRC re-establishment" lines in the UE log (one lost UE gives many attempts).
 - Statistics: two-sided Fisher exact test on "UE kept its link to the end" (yes/no per run). With N = 5 per group, 4/5 against 0/5 gives p = 0.048 and 5/5 against 0/5 gives p = 0.008.
 
 ## 2. Summary
@@ -132,7 +132,7 @@ Run `s4-decide-20261206-005744`: FAIL. Cause: RLC failure in OAI (invalid ACK_SN
 
 ## 6. Frequency of the RLC chain (all saved UE logs of 3–6 Dec, read only)
 
-146 run folders, 2 UE logs each. Classes per UE log:
+265 run folders, 2 UE logs each (530 logs; corrected on 18 Dec, the text had 146 folders). Classes per UE log:
 - A: invalid ACK_SN discards start before the first "max RETX reached" (the chain of section 5).
 - B: "max RETX reached" without a discard before it (the usual RLF of a lost UL).
 - C: discards, no max RETX.
@@ -154,7 +154,7 @@ All other groups have 0 in all classes (s1 decide, s1 set5, s2 set1, s3 decide, 
 - Class A occurs in 11 UE logs. In 9 of them (with time stamps) the gNB UL SNR was 5.0–8.7 dB in the 6 s before max RETX: the link was already bad (baseline runs without HO). One log (`s1-none-20261204-110819`) has no time stamps. Only the S4 `decide` run had the chain on a healthy link (13.6–14.1 dB).
 - Class C (discards without failure) occurs in all modes, also in `decide`; mostly 1 line per log.
 - The S2 drops of 3 Dec (`s2-decide-20261203-214218`, `-215504`; `s2-set5-20261203-220540`, `-234009`, `-234217`) are class B: "max RETX reached on SRB 1" without a discard before it. They are not the chain of section 5.
-- Script: `rlc_class2.py` (scratchpad of 6 Dec, read only; not in the repository).
+- Script: `tools/analysis/rlc_class2.py 20261206-120700` (read only).
 
 ## 7. Limits
 
@@ -166,10 +166,10 @@ All other groups have 0 in all classes (s1 decide, s1 set5, s2 set1, s3 decide, 
 
 ## 8. URLLC flow of UE2 (irtt, batch 6dec-irtt)
 
-Data: batch `tools/batches/6dec-irtt.txt` (6 Dec, 12:21–14:55, `IRTT=ue2`) and 5 single runs (6 Dec, 15:09–15:29). Build 833ca4d (rt rule of item 27, irtt in the runner); the S1 none run of 15:09 and the S4b set1 runs of 15:16–15:29 use the fix `--wait=3s` (next point).
+Data: batch `tools/batches/6dec-irtt.txt` (6 Dec, 12:21–14:55, `IRTT=ue2`) and 5 single runs (6 Dec, 15:09–15:29). Build: 50 of the 52 runs have git fdb230f, which is 833ca4d (rt rule of item 27, irtt in the runner) and one commit of notes; 5 of them have uncommitted changes. 2 runs have c03a064 with uncommitted changes; the S1 none run of 15:09 and the S4b set1 runs of 15:16–15:29 use the fix `--wait=3s` (next point).
 - Flow: irtt from UE2 to the DN, 227-byte payload every 10 ms in both directions on port 2112, the 5QI 82 flow of D2 (CU: "UE 2: created new DRB 2 for QFI 2 (5QI 82)"). It runs during the whole timeline: about 17 000 packets per S1 run, 13 000 per S4b run, 7 500 per S2 run.
 - Miss = lost packet or one-way delay > 9 ms (the RAN part of the 10 ms PDB of 5QI 82; `tools/irtt-summary.py`). p99 = 99th percentile of the one-way delay of all sent packets ("lost" when more than 1 % of the packets are lost).
-- Pooled per scenario and mode over the valid runs (read-only script `irtt_pool.py`, scratchpad of 6 Dec).
+- Pooled per scenario and mode over the valid runs (read-only script `tools/analysis/irtt_pool.py`).
 
 | Scenario / mode | Valid runs with irtt | Packets | Lost | UL miss | UL p99 | DL miss | DL p99 |
 |---|---|---|---|---|---|---|---|

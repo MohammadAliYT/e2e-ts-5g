@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Build the training table from the run folders of the joint runner. Offline, Python 3 standard library only.
 
-  build.py <out.csv> [summary.csv] [--jobs N]
+  build.py <out.csv> [summary.csv] [--jobs=N] [--runs=FILE]
 
 Reads each valid run (valid=yes) of summary.csv (default results/joint/summary.csv). One row per UE and second.
+--runs=FILE: only the runs in FILE, in the order of FILE (one folder name per line, '#' = comment). Without it a later build has
+more runs than an older table. ML/dataset/table-0216-runs.txt = the 550 runs of model-0216.
 Columns:
   meta_*    run, scenario, mode, git, sec (epoch s), sec_rel (s since the start). Only for the split and the analysis.
             Never an input (a model must not learn the clock or the run).
@@ -59,7 +61,15 @@ def main():
     out = args[0]
     summary = args[1] if len(args) > 1 else os.path.join(ML, "..", "results", "joint", "summary.csv")
     base = os.path.dirname(os.path.abspath(summary))
-    runs = [os.path.join(base, s["dir"]) for s in csv.DictReader(open(summary)) if s["valid"] == "yes"]
+    names = [s["dir"] for s in csv.DictReader(open(summary)) if s["valid"] == "yes"]
+    listed = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--runs=")), None)
+    if listed:
+        want = [w for w in (line.split("#")[0].strip() for line in open(listed)) if w]
+        bad = sorted(set(want) - set(names))
+        if bad:
+            sys.exit(f"{listed}: {len(bad)} runs are not valid runs of {summary}, first: {bad[0]}")
+        names = want
+    runs = [os.path.join(base, n) for n in names]
     with multiprocessing.Pool(jobs) as p:
         parts = p.map(rows_of, runs)
     rows = [r for part in parts for r in part]

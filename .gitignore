@@ -17,7 +17,9 @@ __pycache__/
 *.pyc
 # ML: virtual environment and generated tables
 /ML/.venv/
-/ML/data/
+/ML/data/*
+# the model of joint-ml is in the repo (Joint/exp/joint-run.sh, ML_MODEL)
+!/ML/data/model-0216/
 # ML: copies of the ML timelines (ML/timelines/batch.sh copies them before a batch)
 /Joint/exp/scenarios/ml-*.txt
 /.claude/

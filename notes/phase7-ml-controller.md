@@ -70,7 +70,7 @@ Each run of `Joint/exp/joint-run.sh` writes one folder. `Joint/exp/DATA.md` give
 |---|---|---|---|
 | Radio, fine | `mac_raw.csv`, `rlc_raw.csv` | 10 ms (one report per DU) | input: trends inside one second (SNR, MCS, BLER, HARQ rounds, BSR, buffers, waiting time) |
 | Radio, per second | `ran.csv`, `ran_state.csv` | 1 s | input: the same values as the controller sees; RSRP of both cells, serving DU |
-| Noise of each DU | `ran.csv` (`noise_du1`, `noise_du2`) | 1 s, value of the last 5 s | input |
+| Noise of each DU | `ran_decide.csv` (`noise_du1`, `noise_du2`), only in the joint modes | 1 s, value of the last 5 s | possible input, not used by model-0216 |
 | Core delay | `echo.csv` | 1 s | input: GTP-U echo time of each PSA |
 | PSA queue | `queue.csv` | 1 s | input: drops and queue length of each PSA link |
 | PSA counters | `counters.csv` | 1 s | input: packets into each PSA and at the DN. Also the source of the UE1 KPI |
@@ -196,6 +196,7 @@ State of 17 Dec: 1: used as proposed (warning and cause, the rules keep control,
 
 - Random timelines: `ML/timelines/gen.py`, 30 timelines (`ml-r01` to `ml-r30`, seed 1215) plus `ml-r11b` (16 Dec: `ml-r11` with less noise, because `ml-r11` lost the link of UE2 and gave rt 0.90). Split (`ML/timelines/split.json`): 6 test timelines `ml-r05`, `ml-r13`, `ml-r18`, `ml-r20`, `ml-r29`, `ml-r30`, the others for training. Generator rule `NOISE_LOSS_MAX`: noise in dBFS plus path loss at most -48 on each link that can serve a UE.
 - Training table `ML/data/table-0216.csv`: 167,748 rows (one per UE and second) from the valid joint runs, 47 timelines, 93 inputs. Only values that the controller has at that second.
+- Programs of the 550 runs in the table: the 122 runs with random timelines used the CU and the UE program of the lab. Of the 428 runs with fixed timelines, 227 used the variant programs (CU with the SRB1 limit, `UE_FIX=1`), 13 only the CU with the limit, and 188 the lab programs. The batch of section 11.3 used the lab programs, the final batch (phase 6 note, section 5.3) the variant programs.
 - Model `ML/data/model-0216`: LightGBM, 300 trees. Target A (UE bad in the next 3 s) per UE, threshold for at most 1 false alarm per minute on the training timelines. Target B (cause none, radio, core, both).
 - Scores with one timeline left out (`ML/data/scores-0216b/scores.json`):
 
@@ -233,7 +234,7 @@ Mode `joint-ml` (Ali, 16 Dec): `joint-new` with `E2E_ML_ADVICE=on` (`Joint/ctrl/
 
 **Offline replay with and without the advice (18 Dec)**
 
-Method: `ML/replay/` (`advice.py`, `run.py`, `compare.py`) and `Joint/ctrl/test/replay_joint.py`. The replay gives the recorded inputs of a run to the controller again, with other advice. Runs: the valid runs with a2 up to 18 Dec 10:00, 14 timelines: 92 `joint-new` runs (`joint-new-a2` and `joint-new`) and 88 `joint-ml` runs (`joint-ml-a2` and `joint-ml`). No run is in the training table.
+Method: `ML/replay/` (`advice.py`, `run.py`, `compare.py`) and `Joint/ctrl/test/replay_joint.py`. The replay gives the recorded inputs of a run to the controller again, with other advice. Runs: the valid runs with a2 up to 18 Dec 10:00, 14 timelines: 92 `joint-new` runs (`joint-new-a2` and `joint-new`) and 88 `joint-ml` runs (`joint-ml-a2` and `joint-ml`). No run is in the training table. The runs come from two batches with different CU and UE programs (phase 6 note, sections 5.2 and 5.3). The replay compares each run only with itself, so this does not change the result.
 
 Advice added to the 92 `joint-new` runs (341 moves), against the replay without advice:
 
@@ -258,7 +259,7 @@ Validity: the replay makes all recorded moves, none is missing or extra. All lat
 
 ### 11.4 Lab cost of the advisor
 
-The first version of the advisor gave rt below 0.98 in the first 10 s window in 19 of 62 runs. Cause and fix (`OMP_NUM_THREADS=1`): phase 6 note, section 5.2. With the fix: 0 of 10 runs (17 Dec). The CPU time of the xApp does not change (12.1 s against 11.7 s per run).
+The first version of the advisor gave rt below 0.98 in the first 10 s window in 19 of 62 runs. Cause and fix (`OMP_NUM_THREADS=1`): phase 6 note, section 5.2. With the fix: 0 of 10 runs (17 Dec). The CPU time of the xApp does not change: mean of the valid runs of phase 6 section 5.2, `xapp_cpu_s` in `settings.txt`, 11.8 s with the advisor (`joint-ml-a2`, 46 runs) against 11.7 s without it (`joint-new-a2`, 42 runs). (Corrected on 18 Dec; the text had 12.1 s, and the valid runs do not give this value.)
 
 ### 11.5 Meaning for the thesis
 

@@ -1,11 +1,12 @@
 # Controller
 
 The E2E (end-to-end) traffic steering controller of the thesis. It runs as an **xApp**
-on FlexRIC's near-RT RIC (RAN Intelligent Controller) and will later also talk to the
-free5GC core.
+on FlexRIC's near-RT RIC (RAN Intelligent Controller). It does not talk to the free5GC
+core: the core controller is in `Core/ctrl/`. The joint controller (`Joint/ctrl/`) decides for
+both parts and uses this xApp only to read the radio values and to send the handovers.
 
-Current state: **phase 4 "Decide", rule 1 (coverage) and rule 2 (degradation)** (on top of phase 3 "Act on command", phase 2 "State" and
-phase 1b "RRC measurements"): it reads MAC (Medium Access Control),
+State: **phase 4 "Decide", three rules: coverage, degradation and load** (the load rule only
+reports by default). The xApp reads MAC (Medium Access Control),
 RLC (Radio Link Control) and KPM (Key Performance Measurement) reports from both DUs
 (Distributed Units) and KPM from the CU (Central Unit). Every second it writes one CSV
 row per DU entry (DU, RNTI). It also keeps one entry per UE (User Equipment), keyed by
@@ -15,8 +16,8 @@ It also reads a copy of every UE MeasurementReport from the CU (RC REPORT style 
 and neighbour RSRP per CU UE ID.
 On a manual command (FIFO, see "Commands") it sends an RC (RAN Control) handover to the
 CU with an explicit target cell, and confirms it from the UE view. With `E2E_DECIDE=1` a
-policy decides per UE every second and writes a decision log (see "Decide"); the policy has two
-rules so far: coverage (S1, S2) and degradation (S4).
+policy decides per UE every second and writes a decision log (see "Decide"). The policy has three
+rules: coverage (S1, S2), degradation (S4) and load (S3).
 
 **Never subscribe GTP (148) or PDCP (144) on the CU**: GTP crashed the CU on 19 Nov
 (`read_gtp_sm` asserts one QoS flow per PDU session; the lab has 2 DRBs).
@@ -43,7 +44,7 @@ Controller/
       rc_meas_sub.c/.h     RC REPORT style 1 on the CU: a copy of every UE MeasurementReport
     collect/               one file per report type: E2 report -> state
       mac.c/.h             MCS, BLER, PUSCH/PUCCH SNR
-      rlc.c/.h             byte counters -> DL bytes (DRB 1), UL bytes (DRB 2)
+      rlc.c/.h             byte counters -> DL and UL bytes, DL queue (over all DRBs of the UE)
       kpm_values.c/.h      walks the (name, value) pairs of one KPM report
       kpm_du.c/.h          RNTI <-> CU UE ID, DRB.UEThpDl/Ul, RRU.PrbTotDl/Ul, DRB.RlcSduDelayDl
       kpm_cu.c/.h          per CU UE ID: DRB.PdcpSduVolumeDL/UL, amf_ue_ngap_id
@@ -74,11 +75,9 @@ Controller/
       csv.c/.h             main CSV file (one row per DU entry)
       csv_row.c/.h         the main CSV columns; joins the CU entry to the DU row by CU UE ID
       state_csv.c/.h       state CSV (one row per CU UE ID)
+      raw_csv.c/.h         each MAC and RLC report (10 ms), only with $E2E_RAW_DIR
     test/                  unit tests of the pure decide/ modules (own CMake project, no FlexRIC)
 ```
-
-Later phases add the rules in `decide/` (coverage S1/S2 first), the core path switch in `act/`
-and `core/` (free5GC / NEF client).
 
 ## Data flow
 
@@ -133,7 +132,7 @@ variables, so give them after `env` inside the namespace command as shown.
 | `t_unix`, `t_rel_s` | clock | end of the 1 s window; seconds since start |
 | `du`, `nb_id`, `nr_cell_id` | E2 node, F1 Setup | which DU / cell |
 | `rnti`, `cu_ue_id` | MAC/RLC, KPM | the DU's and the CU's UE identity |
-| `dl_mbps`, `ul_mbps` | RLC | change of `txpdu_bytes` (DRB 1) / `rxpdu_bytes` (DRB 2) over DU time |
+| `dl_mbps`, `ul_mbps` | RLC | change of `txpdu_bytes` / `rxpdu_bytes` over DU time, sum over all DRBs of the UE |
 | `dl_mcs`, `ul_mcs`, `dl_bler`, `ul_bler`, `pusch_snr`, `pucch_snr` | MAC | mean of the ~100 reports in the window |
 | `kpm_dl_thp_kbps`, `kpm_ul_thp_kbps`, `kpm_prb_dl`, `kpm_prb_ul` | KPM | last report in the window (UL throughput is known wrong, don't use) |
 | `cell_prb_dl`, `cell_prb_ul` | KPM | sum of the UEs' PRB values on that DU |
@@ -142,8 +141,16 @@ variables, so give them after `env` inside the namespace command as shown.
 | `amf_ue_ngap_id` | CU KPM | the core's (AMF's) ID of this UE |
 | `cu_pdcp_dl_mbit`, `cu_pdcp_ul_mbit` | CU KPM | `DRB.PdcpSduVolumeDL/UL`, whole Mbit per 1 s report, DRB 1 only (OAI) |
 | `n_kpm_cu` | - | CU KPM reports in the window |
-| `dl_hol_us_mean`, `dl_hol_us_max` | RLC | head-of-line delay on DRB 1 (`txsdu_wt_us`): how long the oldest queued DL packet has waited; mean / max of ~100 samples |
-| `dl_buf_bytes_mean`, `dl_buf_bytes_max` | RLC | queued DL bytes on DRB 1 (`txbuf_occ_bytes`) |
+| `dl_hol_us_mean`, `dl_hol_us_max` | RLC | head-of-line delay (`txsdu_wt_us`, largest value over the DRBs): how long the oldest queued DL packet has waited; mean / max of ~100 samples |
+| `dl_buf_bytes_mean`, `dl_buf_bytes_max` | RLC | queued DL bytes (`txbuf_occ_bytes`, sum over the DRBs) |
+| `srv_pci`, `srv_rsrp_dbm`, `srv_age_ms` | CU RC REPORT | serving cell of the last MeasurementReport: cell ID, RSRP, age of the report |
+| `nb_pci`, `nb_rsrp_dbm`, `nb_age_ms`, `n_nb` | CU RC REPORT | the same for the strongest neighbour; number of neighbours in the report |
+| `n_meas_cu` | - | MeasurementReports in the window |
+| `ul_buf_bytes_mean`, `ul_buf_bytes_max` | MAC | UL data that waits in the UE (estimate of the DU) |
+| `phr_db` | MAC | power headroom of the UE (dB), mean |
+| `dl_prb_n`, `ul_prb_n` | MAC | PRBs of first transmissions in the window |
+| `dl_retx_pct`, `ul_retx_pct` | MAC | share of the PRBs used for retransmissions (%) |
+| `dl_harq_err`, `ul_harq_err` | MAC | blocks lost after all HARQ rounds |
 
 Note on `rlc_delay_dl_us`: OAI resets the RLC delay average every time RLC stats are read
 (`read_rlc_sm` -> `active_avg_to_tx` -> `time_average_reset`). With the RLC subscription at 10 ms
@@ -215,8 +222,16 @@ block the coverage rule moves the UE back at once: the degraded DU is still the 
 Keep `E2E_DEG_MAX_GAP_DB` below the CU fallback margin (`A3_MARGIN`, 8 dB), else the CU moves the
 UE back by itself.
 
-Order: coverage first (losing the cell is the worst case), then degradation. The degradation rule
-runs only if the coverage rule does not move the UE.
+Rule 3, load (S3): the UE is not served although its radio is good. The UL buffer median is at least
+`E2E_LOAD_BUF_KB` and the UL PRB use of the serving cell at least `E2E_LOAD_SRV_PRB`, in
+`E2E_LOAD_WINDOWS` windows in a row, and the neighbour cell has room (`E2E_LOAD_TGT_PRB`,
+`E2E_LOAD_MAX_GAP_DB`). By default the rule only writes this into the decision log. With
+`E2E_LOAD_MOVES=1` it moves the UE, checks the UL total after `E2E_LOAD_VERIFY_S`, and undoes the
+move if the total fell. It is off by default because both cells use the same channel: in the pilot of
+5 Dec the move cut the UL total from 15.4 to 2.7 Mbit/s (`config.h`, `LOAD_MOVES`).
+
+Order: coverage first (losing the cell is the worst case), then degradation, then load. A rule
+runs only if the rule before it does not act.
 
 Switch: `E2E_DECIDE=1` (put it after `env` in the run command). Without it the controller does
 the same as in phase 3 and writes no decision log.
@@ -242,6 +257,19 @@ is not valid stops the controller at start):
 | `E2E_DEG_WINDOWS` | 2 | degradation: condition true in this many windows in a row |
 | `E2E_DEG_MAX_GAP_DB` | 6 | degradation: target at most this much weaker than the serving cell (DL RSRP, dB) |
 | `E2E_DEG_BLOCK_S` | 300 | after a degradation move: no move back to the degraded DU for this long (s); long, because the controller cannot see when the UL of that DU is good again |
+| `E2E_LOAD` | 1 | load rule on (1) or off (0, mode `decide-base` of `tools/scenario.sh`) |
+| `E2E_LOAD_MOVES` | 0 | load: 1 = the rule moves the UE (mode `mlb`), 0 = it only reports |
+| `E2E_LOAD_BUF_KB` | 50 | load: UE not served = UL buffer median at least this (kB) |
+| `E2E_LOAD_WINDOWS` | 3 | load: condition true in this many windows in a row |
+| `E2E_LOAD_SRV_PRB` | 70 | load: UL PRB use of the serving cell at least this (%) |
+| `E2E_LOAD_TGT_PRB` | 50 | load: UL PRB use of the target cell at most this (%) |
+| `E2E_LOAD_MAX_GAP_DB` | 4 | load: target at most this much weaker (DL RSRP, dB) |
+| `E2E_LOAD_VERIFY_S` | 6 | load: check of the move after this time (s) |
+| `E2E_LOAD_VERIFY_DROP` | 0.1 | load: undo if the UL total of all cells fell by more than this share |
+| `E2E_LOAD_BLOCK_S` | 300 | load: no load move of this UE for this long after an undo (s) |
+
+`E2E_RAW_DIR` (default: not set = off) names a folder for the raw MAC and RLC reports, one row per
+report (`mac_raw.csv`, `rlc_raw.csv`; columns: `Joint/exp/DATA.md`, section 2.1).
 
 Report rate: the CU configures one periodical report per measurement object (2 in the lab), every
 1024 ms; both arrive in the same window. Measured on 3 Dec: 1.90–2.00 reports/s per UE. The 1 s
@@ -262,6 +290,9 @@ with `pandas.read_csv(path, comment="#")`.
 | `blocked_by` | stability reason when a MOVE was blocked |
 | `action`, `sent` | final action; 1 if the handover CONTROL was sent |
 | `ho_state` | outcome of the UE's last handover request: none, pending, confirmed, not_confirmed |
+| `ul_buf_kb_med`, `phr_db_med`, `dl_retx_pct_med`, `ul_retx_pct_med`, `dl_hol_ms_med`, `dl_buf_kb_med`, `rlc_delay_ms_med` | load signals of the UE, medians |
+| `srv_dl_mbps`, `srv_ul_mbps`, `srv_ul_buf_kb_max`, `srv_ul_retx_pct_max`, `srv_dl_hol_ms_max` | serving cell: total rates, worst UE |
+| `nb_dl_mbps`, `nb_ul_mbps`, `nb_ul_buf_kb_max`, `nb_ul_retx_pct_max`, `nb_dl_hol_ms_max` | the same for the neighbour cell |
 
 Unit tests (no FlexRIC, no lab):
 
