@@ -13,7 +13,6 @@ tools/rfsim-hub/rfsim-hub
 CLAUDE.md
 # local files, not part of the repo
 /log.txt
-/.claude/settings.json
 __pycache__/
 *.pyc
 # ML: virtual environment and generated tables
@@ -21,3 +20,4 @@ __pycache__/
 /ML/data/
 # ML: copies of the ML timelines (ML/timelines/batch.sh copies them before a batch)
 /Joint/exp/scenarios/ml-*.txt
+/.claude/
