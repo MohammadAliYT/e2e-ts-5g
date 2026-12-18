@@ -19,6 +19,9 @@ of the joint runner (`results/joint/`, columns in `Joint/exp/DATA.md`).
 | `live/shadow.py` | shadow run in the lab: forecast each second, changes nothing | `.venv` |
 | `live/parity.py` | after a shadow run: live inputs and forecasts against offline | `.venv` |
 | `live/replay_files.py` | test of `shadow.py` without the lab: writes a recorded run again in real time | standard library |
+| `replay/advice.py` | offline replay with and without the ML advice, step 1: advice files (lab model, held-out models, perfect forecast) | `.venv` |
+| `replay/run.py` | step 2: starts `Joint/ctrl/test/replay_joint.py` as a program for each run and version | standard library |
+| `replay/compare.py` | step 3: which moves come earlier, and the maximum gain | standard library |
 | `timelines/gen.py` | random timelines `ml-rNN.txt` for new runs, `index.csv` (episodes), `split.json` (training and held-out timelines) | standard library |
 | `timelines/batch.sh` | copies the timelines to `Joint/exp/scenarios/` and starts `Joint/exp/batch.sh` (modes none and joint-new, `RAW_LOG=1`) | bash, sudo |
 | `test/test_kpi.py` | check: the seconds of `kpi.py` give `both_ok_pct` of `summary.csv` for each valid run | standard library |
@@ -55,6 +58,14 @@ sudo -v && (sudo setsid nohup env END_BY="<date> <time>" ML_TESTS="ml-r01 ml-r02
 ```
 
 The held-out timelines in `split.json` must not be in the training data of the final test.
+
+Offline replay with and without the ML advice (phase 7 note, section 11.3; about 3 minutes, 154 MB in `data/replay-advice`, not during a lab batch):
+
+```bash
+ML/.venv/bin/python ML/replay/advice.py --until 2026-12-18T10:00   # expected: "180 runs, 56814 rows, ..."
+python3 ML/replay/run.py                                           # expected: "808 replays, 0 failed"
+python3 ML/replay/compare.py
+```
 
 ## Rules
 

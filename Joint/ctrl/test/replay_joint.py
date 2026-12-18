@@ -10,10 +10,13 @@ Variants (environment variables):
   REPLAY_NEF=fail, REPLAY_COUNTERS=none   as in replay_ctrl.py
   REPLAY_ADVICE=<file>     advice of the ML advisor (format of ml_advice.csv, for example from ML/train/oof_advice.py), written
                            to <output>/ml_advice.csv at its t_done; use with REPLAY_SET="E2E_ML_ADVICE=on"
+  REPLAY_NOISE=recorded    noise of both DUs (PRACH I0) from noise_du1 and noise_du2 of <run>/ran_decide.csv, as the recorded
+                           controller read it. Without it, noise.py reads the files of the last lab start (results/f1-smoke):
+                           the block of the left DU (left_du.py) is then wrong and the replay adds handovers back to that DU
 Usage: python3 -I -B Joint/ctrl/test/replay_joint.py <controller code folder> <run folder> <output folder>
 The code folder is Joint/ctrl, or an older version of the joint controller (core_ctrl.py with E2E_POLICY=joint).
 Output: decisions.csv, ran_decide.csv, ctrl-ti.log, ho-cmd.txt (handover commands)."""
-import bisect, io, json, os, re, sys, time, urllib.error, urllib.request
+import bisect, csv, io, json, os, re, sys, time, urllib.error, urllib.request
 
 code, run, out = (os.path.abspath(a) for a in sys.argv[1:4])
 os.makedirs(out, exist_ok=True)
@@ -157,6 +160,20 @@ time.time, time.sleep, urllib.request.urlopen = fake_time, fake_sleep, fake_urlo
 feed()
 sys.path.insert(0, code)
 ctrl = __import__("joint_ctrl" if os.path.exists(os.path.join(code, "joint_ctrl.py")) else "core_ctrl")
+if os.environ.get("REPLAY_NOISE") == "recorded":
+    rec = {}
+    with open(os.path.join(run, "ran_decide.csv")) as f:
+        for r in csv.DictReader(ln for ln in f if not ln.startswith("#")):
+            rec[int(float(r["t_ctrl"]))] = (r["noise_du1"], r["noise_du2"])
+
+    def read_recorded(self, t):
+        for d, x in zip(("du1", "du2"), rec.get(int(t), ("", ""))):
+            if x:
+                self.last[d] = (t, float(x))
+                if self.t0 <= t < self.cal_end:
+                    self.cal[d].append(float(x))
+
+    ctrl.noise.Noise.read = read_recorded
 sys.stdout = io.StringIO()
 rc = ctrl.main()
 sys.stdout = sys.__stdout__

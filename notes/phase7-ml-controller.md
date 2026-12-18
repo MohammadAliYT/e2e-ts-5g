@@ -229,7 +229,32 @@ Mode `joint-ml` (Ali, 16 Dec): `joint-new` with `E2E_ML_ADVICE=on` (`Joint/ctrl/
 2. The warning is used: it is in the reason of 41 of 179 moves, in 29 of 46 runs. But the number of moves per run is the same in 12 of 14 timelines. The model mostly warns about problems that the rules also find.
 3. Section 4 gave an upper limit of about 2.7 points and a realistic gain of about 1 point, not significant with 3 to 5 runs. The result agrees with this.
 4. Not a held-out test: model-0216 learned on all 47 timelines, also on the 6 test timelines (1,200 to 1,448 rows each, from their runs in other modes), because `train.py --save` fits the final model on all rows. The test timelines thus help the model. Even so, it gives no gain.
-5. Hypothesis (not checked): the forecast is not the limit. The limits are the UL radio of the lab (class 3 of section 4), the time of the handover (about 1 s), and the advice saves at most 1 window. Check: offline replay of the `joint-ml-a2` runs with and without the advice (`Joint/ctrl/test/replay_joint.py`, `REPLAY_ADVICE`, `ML/train/oof_advice.py`). If the moves come earlier and the KPI does not change, a better model does not help.
+5. The forecast is not the limit (checked on 18 Dec with the offline replay, below). The limit is how the rules use the warning: the advice saves 1 window in most cases. Not checked: how much the UL radio of the lab (class 3 of section 4) and the time of the handover (about 1 s) limit the KPI.
+
+**Offline replay with and without the advice (18 Dec)**
+
+Method: `ML/replay/` (`advice.py`, `run.py`, `compare.py`) and `Joint/ctrl/test/replay_joint.py`. The replay gives the recorded inputs of a run to the controller again, with other advice. Runs: the valid runs with a2 up to 18 Dec 10:00, 14 timelines: 92 `joint-new` runs (`joint-new-a2` and `joint-new`) and 88 `joint-ml` runs (`joint-ml-a2` and `joint-ml`). No run is in the training table.
+
+Advice added to the 92 `joint-new` runs (341 moves), against the replay without advice:
+
+| Advice | Earlier moves | Lead | Later, missing or extra moves | Maximum gain, "both good" |
+|---|---|---|---|---|
+| model-0216 (the model of the lab) | 37 | 1 s in 35 moves, 2 s and 5 s in one move each | 0 | 0.09 points |
+| Held-out models (for each timeline, models that did not learn on it) | 38 | 1 s in 36 moves, 2 s and 5 s in one move each | 0 | 0.09 points |
+| Perfect forecast (UE bad now or in the next 3 s, injected cause) | 35 | 1 s in all moves | 0 | 0.09 points |
+
+Maximum gain: the seconds between the earlier move and the old move in which a UE was bad, in % of all seconds (mean of the timeline means). The highest value of one timeline is 0.28 points.
+
+1. With the present rules, a better model does not help: the perfect forecast has the same maximum gain. 0.09 points is much less than the spread of the runs (1.2 points), so the lab test cannot show it.
+2. The held-out models give the same result as the model of the lab. Thus the result does not depend on item 4 above.
+3. Late handover (44 moves): model-0216 warned before 39 of them, median 3 s before the move. But the warning replaces only the UL share condition. The other conditions stay, for example UL SNR below 13 dB (`Joint/ctrl/joint_rules/late.py`).
+4. C1 (48 moves): model-0216 warned before 46 of them, but the median is only 1 s. The other 249 moves (coverage, C2, C3, C4) do not use the advice.
+5. Upper limit of a rule that moves at the first warning: UE2 was bad in 77 s (late handover) and 61 s (C1) between the warning and the move, of 14,500 s. This is about 1 point, before the cost of false moves. It needs new rules and a lab test.
+6. Check with the 88 `joint-ml` runs, advice removed: 60 runs have the same moves. In 26 runs the first different move comes 1 s later. In 2 runs it is not made; the probable cause is that the recording already holds the move.
+
+Validity: the replay makes all recorded moves, none is missing or extra. All late handovers and C1 moves are in the recorded second. Only moves of C4 (return to PSA-A, 35 of 341) come 1 s early; the advice does not change C4. Limit: the recorded network does not react to the replay, so the gain is an upper limit and not a measured KPI. The perfect forecast uses the bad seconds of the recording, also those of the recorded moves.
+
+`REPLAY_NOISE=recorded` (new, default off) gives the recorded noise of the DUs to the replay. Without it, `noise.py` reads the files of the last lab start, the block of the left DU is wrong, and the replay adds handovers back to that DU.
 
 ### 11.4 Lab cost of the advisor
 
